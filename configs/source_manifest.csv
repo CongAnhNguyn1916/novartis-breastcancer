@@ -1,0 +1,7 @@
+source_id,name,url,license,permission_status,download_allowed,train_allowed,competition_allowed,endpoint_compatible,notes
+novartis_zip,Novartis Breast Cancer Competition Data,https://www.kaggle.com/competitions/novartis-breastcancer,competition_rules,verified_local,true,true,true,true,Official local dataset; verify full competition rules before submission
+who_air_quality,WHO Ambient Air Quality Database,https://www.who.int/publications/m/item/who-ambient-air-quality-database-%28update-jun-2026%29,pending_verification,pending_verification,false,false,false,false,Area-level environmental data only; no join key in Novartis ZIP
+nci_seer_census,NCI SEER Census Tract Attributes,https://seer.cancer.gov/data/specialized/available-databases/census-tract-request/,pending_verification,pending_verification,false,false,false,false,Requires approved access; endpoint compatibility unverified
+msk_chord,MSK-CHORD Breast Cancer Cohort,https://www.nature.com/articles/s41586-024-08167-5,cc_by_nc_nd_4_0_check,pending_verification,false,false,false,false,Check license and competition external-data rules before downloading
+genie_bpc_brca,GENIE BPC BRCA,https://aacrprojectgenie.org/data/bpc-brca-v1-0-public/,pending_verification,pending_verification,false,false,false,false,Requires access terms and cohort overlap check against MSK
+esme_mbc,ESME Metastatic Breast Cancer,https://pmc.ncbi.nlm.nih.gov/articles/PMC9993797/,controlled_access,pending_verification,false,false,false,false,Controlled cohort; no patient-level access granted

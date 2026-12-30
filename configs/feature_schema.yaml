@@ -1,0 +1,30 @@
+id_col: USUBJID
+domain_col: STUDYTYPE
+target_cols:
+  - PROGRESS
+  - PROGRESSDAY
+landmark_day: 99.0
+categorical_columns:
+  ETHNIC: [97, 98]
+  HISTGRAD: [99]
+  MENOSTAT: []
+  STAGEINIT: []
+  STAGEBSL: []
+  AEACNRIB: []
+main_blocks:
+  adverse_events_prefixes:
+    - SAESOC_
+    - SAEHLG_
+    - CTCSOC_
+    - CTCHLG_
+  adverse_events_cols:
+    - SAECOUNT
+    - CTCCOUNT
+    - AEACNRIB
+  medical_history_prefixes:
+    - MHSOC_
+    - MHHLG_
+    - CMATC_
+  medical_history_cols:
+    - MHCOUNT
+    - CMCOUNT

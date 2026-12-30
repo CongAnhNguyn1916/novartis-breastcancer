@@ -165,3 +165,62 @@ def load_splits(
     n_samples = int(expected_n_samples) if expected_n_samples is not None else int(artifact["n_samples"])
     verify_splits(artifact, n_samples)
     return artifact
+
+
+def create_holdout_split_60_20_20(
+    df: pd.DataFrame,
+    event_col: str = "PROGRESS",
+    time_col: str = "PROGRESSDAY",
+    seed: int = 17,
+    max_time_bins: int = 4,
+    dataset_hash: Optional[str] = None,
+) -> Dict[str, Any]:
+    y_event = df[event_col].to_numpy(dtype=int)
+    y_time = df[time_col].to_numpy(dtype=float)
+    strat_labels, used_bins = build_stratification_labels(
+        event_times=y_time,
+        event_observed=y_event,
+        n_folds=5,
+        max_time_bins=max_time_bins,
+    )
+
+    indices = np.arange(len(df), dtype=int)
+    skf_outer = StratifiedKFold(n_splits=5, shuffle=True, random_state=int(seed))
+    dev_idx, test_idx = next(skf_outer.split(indices, strat_labels))
+
+    dev_labels = strat_labels[dev_idx]
+    skf_inner = StratifiedKFold(n_splits=4, shuffle=True, random_state=int(seed))
+    rel_train, rel_val = next(skf_inner.split(dev_idx, dev_labels))
+    train_idx = dev_idx[rel_train]
+    val_idx = dev_idx[rel_val]
+
+    train_set = set(train_idx.tolist())
+    val_set = set(val_idx.tolist())
+    test_set = set(test_idx.tolist())
+    if (train_set & val_set) or (train_set & test_set) or (val_set & test_set):
+        raise ValueError("60/20/20 holdout split contains overlapping indices")
+    if (train_set | val_set | test_set) != set(range(len(df))):
+        raise ValueError("60/20/20 holdout split does not cover all samples")
+
+    return {
+        "split_id": f"internal_holdout_60_20_20_seed_{int(seed)}",
+        "dataset_hash": dataset_hash,
+        "seed": int(seed),
+        "n_samples": int(len(df)),
+        "stratification": f"event_x_{used_bins}_time_bins" if used_bins > 1 else "event_only",
+        "is_internal_holdout": True,
+        "note": "internal holdout split only; not an independent Trial cohort",
+        "train_indices": [int(i) for i in np.sort(train_idx).tolist()],
+        "val_indices": [int(i) for i in np.sort(val_idx).tolist()],
+        "test_indices": [int(i) for i in np.sort(test_idx).tolist()],
+        "counts": {
+            "train": int(len(train_idx)),
+            "val": int(len(val_idx)),
+            "test": int(len(test_idx)),
+        },
+        "events": {
+            "train": int(np.sum(y_event[train_idx] == 1)),
+            "val": int(np.sum(y_event[val_idx] == 1)),
+            "test": int(np.sum(y_event[test_idx] == 1)),
+        },
+    }

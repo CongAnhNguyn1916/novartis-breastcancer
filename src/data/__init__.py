@@ -1,3 +1,4 @@
+from .clean import clean_auxiliary_table
 from .contracts import (
     AUX_TABLES,
     DataContractReport,
@@ -7,6 +8,7 @@ from .contracts import (
     validate_main_tables,
     validate_merged_table,
 )
+from .environment import link_environmental_exposure
 from .paths import (
     PROJECT_ROOT,
     REQUIRED_DATA_FILES,
@@ -22,9 +24,11 @@ __all__ = [
     "DataContractReport",
     "PROJECT_ROOT",
     "REQUIRED_DATA_FILES",
+    "clean_auxiliary_table",
     "compute_dataset_hash",
     "compute_file_sha256",
     "has_competition_data",
+    "link_environmental_exposure",
     "resolve_config_path",
     "resolve_data_dir",
     "validate_aux_directory",

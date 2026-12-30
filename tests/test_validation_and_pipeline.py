@@ -81,3 +81,36 @@ def test_pipeline_smoke_with_real_data(tmp_path):
     validation = validate_submission(sub_path, sample_path)
     assert validation.is_valid is True
     assert validation.errors == []
+
+
+def test_v2_feature_builder_and_schema_cox_integration():
+    from src.features.pipeline import build_v2_feature_matrix
+    from src.models.cox_ridge import CoxRidgeModel
+
+    data_dir = resolve_data_dir()
+    if not has_competition_data(data_dir):
+        pytest.skip("competition data not available")
+
+    train_raw = pd.read_csv(data_dir / "train.csv")
+    df, feat_cols, block_map = build_v2_feature_matrix(
+        main_df=train_raw,
+        aux_dir=data_dir / "train",
+        blocks=("main", "vs", "ecog", "ecg", "qs", "prior"),
+        include_process=True,
+    )
+    assert len(df) == len(train_raw)
+    assert "STUDYTYPE" not in feat_cols
+    assert "USUBJID" not in feat_cols
+    assert "vs" in block_map and "vs_process" in block_map
+    assert "prior" in block_map
+
+    model = CoxRidgeModel(l2=1.0, use_schema_preprocessor=True)
+    split = int(0.8 * len(df))
+    model.fit(
+        df.iloc[:split][feat_cols],
+        df.iloc[:split]["PROGRESSDAY"],
+        df.iloc[:split]["PROGRESS"],
+    )
+    preds = model.predict(df.iloc[split:][feat_cols])
+    assert preds.shape == (len(df) - split,)
+    assert np.all(np.isfinite(preds))

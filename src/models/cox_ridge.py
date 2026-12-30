@@ -5,6 +5,7 @@ import pandas as pd
 from scipy.optimize import minimize
 
 from src.features.pipeline import TabularPreprocessor
+from src.features.schema import SchemaAwarePreprocessor, load_feature_schema
 
 
 def cox_breslow_loss_and_grad(
@@ -61,13 +62,30 @@ class CoxRidgeModel:
         l2: float = 1.0,
         max_iter: int = 500,
         tol: float = 1e-8,
+        use_schema_preprocessor: bool = False,
+        min_category_freq: int = 10,
+        max_missing_rate: float = 0.98,
+        add_missing_indicators: bool = False,
     ) -> None:
         if l2 < 0.0:
             raise ValueError("l2 regularization must be non-negative")
         self.l2 = float(l2)
         self.max_iter = int(max_iter)
         self.tol = float(tol)
-        self.preprocessor_ = TabularPreprocessor()
+        self.use_schema_preprocessor = bool(use_schema_preprocessor)
+        self.min_category_freq = int(min_category_freq)
+        self.max_missing_rate = float(max_missing_rate)
+        self.add_missing_indicators = bool(add_missing_indicators)
+        if self.use_schema_preprocessor:
+            schema = load_feature_schema()
+            self.preprocessor_ = SchemaAwarePreprocessor(
+                categorical_unknown_codes=schema.get("categorical_columns", {}),
+                min_category_freq=self.min_category_freq,
+                max_missing_rate=self.max_missing_rate,
+                add_missing_indicators=self.add_missing_indicators,
+            )
+        else:
+            self.preprocessor_ = TabularPreprocessor()
         self.coef_: Optional[np.ndarray] = None
         self.n_iter_: int = 0
         self.converged_: bool = False
@@ -94,15 +112,18 @@ class CoxRidgeModel:
             self.converged_ = True
             return self
 
-        active = self.preprocessor_.active_mask_
-        if active is None or not np.any(active):
-            self.coef_ = np.zeros(n_features, dtype=np.float64)
-            self.converged_ = True
-            return self
+        if self.use_schema_preprocessor:
+            X_active = X_scaled
+            active = np.ones(n_features, dtype=bool)
+        else:
+            active = self.preprocessor_.active_mask_
+            if active is None or not np.any(active):
+                self.coef_ = np.zeros(n_features, dtype=np.float64)
+                self.converged_ = True
+                return self
+            X_active = X_scaled[:, active]
 
-        X_active = X_scaled[:, active]
         beta0 = np.zeros(X_active.shape[1], dtype=np.float64)
-
         result = minimize(
             fun=cox_breslow_loss_and_grad,
             x0=beta0,
