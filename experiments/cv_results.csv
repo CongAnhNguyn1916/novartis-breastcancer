@@ -1,1 +1,7 @@
 experiment_id,timestamp,model_name,config_hash,code_version,cv_mean,cv_std,domain_shift_score,runtime_seconds,seeds,n_folds,status
+V2-H03-ridge-main,2026-12-30T16:24:07.491514+00:00,ridge_baseline,efa588caa697df3d,7d60e4a,0.582763,0.030106,,1.3154,"17,43,71",5,completed
+V2-H03-ridge-aux,2026-12-30T16:24:11.428510+00:00,ridge_baseline,73b3dfca481c9c70,7d60e4a,0.581994,0.024052,,1.7567,"17,43,71",5,completed
+V2-H10-cox-l2-0p1,2026-12-30T16:24:15.514703+00:00,cox_l2,6e1010d6191565be,7d60e4a,0.591599,0.038780,,1.8313,"17,43,71",5,completed
+V2-H10-cox-l2-1p0,2026-12-30T16:24:19.001447+00:00,cox_l2,838a747b4ddcea97,7d60e4a,0.589482,0.039905,,1.4343,"17,43,71",5,completed
+V2-H10-cox-l2-10p0,2026-12-30T16:24:22.137147+00:00,cox_l2,30c3a32eae9e8441,7d60e4a,0.580967,0.034815,,0.9994,"17,43,71",5,completed
+V2-H10-cox-l2-100p0,2026-12-30T16:24:25.179554+00:00,cox_l2,5c2659407de8bfb0,7d60e4a,0.576049,0.031784,,1.0275,"17,43,71",5,completed

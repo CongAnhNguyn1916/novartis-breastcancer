@@ -1,18 +1,14 @@
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
 import pytest
 
 from kaggle_manager.submission_validator import validate_submission
+from src.data.paths import has_competition_data, resolve_data_dir
 from src.ensemble.blender import rank_average
 from src.features.pipeline import build_feature_matrix
 from src.models.baseline import RidgeSurvivalRiskModel
 from src.validation.cv import domain_shift_stress_test, repeated_cv_evaluate
 from src.validation.metrics import harrell_c_index
-
-
-DATA_DIR = Path("/home/conganh/Documents/novartis-breastcancer")
 
 
 def test_harrell_c_index_known_cases():
@@ -37,14 +33,19 @@ def test_rank_average_behavior():
 
 
 def test_pipeline_smoke_with_real_data(tmp_path):
-    train_raw = pd.read_csv(DATA_DIR / "train.csv")
-    test_raw = pd.read_csv(DATA_DIR / "test.csv")
-    sample_path = DATA_DIR / "sample_submission.csv"
+    data_dir = resolve_data_dir()
+    if not has_competition_data(data_dir):
+        pytest.skip("competition data not available")
 
-    train_df, train_cols = build_feature_matrix(train_raw, aux_dir=DATA_DIR / "train")
-    test_df, test_cols = build_feature_matrix(test_raw, aux_dir=DATA_DIR / "test")
+    train_raw = pd.read_csv(data_dir / "train.csv")
+    test_raw = pd.read_csv(data_dir / "test.csv")
+    sample_path = data_dir / "sample_submission.csv"
+
+    train_df, train_cols = build_feature_matrix(train_raw, aux_dir=data_dir / "train")
+    test_df, test_cols = build_feature_matrix(test_raw, aux_dir=data_dir / "test")
     shared_cols = [c for c in train_cols if c in set(test_cols)]
     assert len(shared_cols) > 50
+    assert "STUDYTYPE" not in shared_cols
 
     cv_res = repeated_cv_evaluate(
         df=train_df,

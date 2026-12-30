@@ -6,10 +6,12 @@ venv/
 .DS_Store
 *.log
 *.zip
-data/
-train/
-test/
+/data/
+/train/
+/test/
 train.csv
 test.csv
 sample_submission.csv
 submission*.csv
+!experiments/submission_history.csv
+experiments/private/

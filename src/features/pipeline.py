@@ -4,17 +4,7 @@ from typing import List, Optional, Sequence, Tuple, Union
 import numpy as np
 import pandas as pd
 
-
-AUX_TABLES = (
-    "ECG.csv",
-    "ECOG.csv",
-    "PriorMED.csv",
-    "PriorRAD.csv",
-    "PriorSUR.csv",
-    "QS1.csv",
-    "QS2.csv",
-    "VS.csv",
-)
+from src.data.contracts import AUX_TABLES, validate_merged_table
 
 
 def _aggregate_aux_table(path: Path, id_col: str) -> Optional[pd.DataFrame]:
@@ -43,16 +33,32 @@ def build_feature_matrix(
     main_df: pd.DataFrame,
     aux_dir: Optional[Union[str, Path]] = None,
     id_col: str = "USUBJID",
-    drop_cols: Sequence[str] = ("PROGRESS", "PROGRESSDAY"),
+    drop_cols: Sequence[str] = ("PROGRESS", "PROGRESSDAY", "STUDYTYPE"),
+    feature_mode: Optional[str] = None,
 ) -> Tuple[pd.DataFrame, List[str]]:
+    if feature_mode is not None and feature_mode not in ("main", "main_plus_aux"):
+        raise ValueError(f"unsupported feature_mode: {feature_mode}")
+
+    use_aux = False
+    if feature_mode == "main_plus_aux":
+        use_aux = aux_dir is not None
+    elif feature_mode == "main":
+        use_aux = False
+    else:
+        use_aux = aux_dir is not None
+
     df = main_df.copy()
-    if aux_dir is not None:
+    if use_aux and aux_dir is not None:
         aux_path = Path(aux_dir)
         if aux_path.exists():
             for table_name in AUX_TABLES:
                 agg_df = _aggregate_aux_table(aux_path / table_name, id_col=id_col)
                 if agg_df is not None:
+                    before = df
                     df = df.merge(agg_df, on=id_col, how="left")
+                    merge_report = validate_merged_table(before, df, id_col=id_col)
+                    if not merge_report.is_valid:
+                        raise ValueError("; ".join(merge_report.errors))
 
     excluded = set(drop_cols) | {id_col}
     feature_cols = [
