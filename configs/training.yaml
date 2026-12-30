@@ -1,0 +1,19 @@
+data:
+  train_path: ../train.csv
+  test_path: ../test.csv
+  sample_submission_path: ../sample_submission.csv
+  train_aux_dir: ../train
+  test_aux_dir: ../test
+  id_col: USUBJID
+  event_col: PROGRESS
+  time_col: PROGRESSDAY
+  prediction_col: prediction
+validation:
+  n_folds: 5
+  seeds: [17, 43, 71]
+  metric: harrell_c_index
+model:
+  type: ridge_survival_risk
+  alpha: 10.0
+ensemble:
+  method: rank_average

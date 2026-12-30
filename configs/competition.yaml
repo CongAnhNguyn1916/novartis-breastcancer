@@ -1,0 +1,18 @@
+competition: novartis-breastcancer
+submission:
+  max_daily: 3
+  max_final: 2
+  auto_submit: false
+  require_approval: true
+runtime:
+  max_hours: 9
+  target_hours: 7
+  internet: false
+validation:
+  n_folds: 5
+  seeds: [17, 43, 71]
+  metric: harrell_c_index
+leaderboard:
+  public_ratio: 0.35
+  private_ratio: 0.65
+  optimize_public_only: false
