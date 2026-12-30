@@ -38,6 +38,7 @@ class RobustExpertModel:
         self.models_ = []
         self.model_names_ = ("rsf", "cox_l2_aug")
         self.backends_ = {}
+        self.backend_: str = "unfitted"
 
     def fit(
         self,
@@ -63,8 +64,10 @@ class RobustExpertModel:
         self.models_ = [m_rsf, m_cox]
         self.backends_ = {
             "rsf": m_rsf.backend_,
-            "cox_l2_aug": "cox_l2",
+            "cox_l2_aug": m_cox.backend_,
         }
+        parts = ",".join(f"{k}={v}" for k, v in self.backends_.items())
+        self.backend_ = f"blend({parts})"
         return self
 
     def predict(self, X: pd.DataFrame) -> np.ndarray:

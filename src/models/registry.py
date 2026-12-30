@@ -22,6 +22,7 @@ class RegistryExpertModel:
         self.models_ = []
         self.model_names_ = ("xgb_cox", "xgb_aft", "cox_l2")
         self.backends_ = {}
+        self.backend_: str = "unfitted"
 
     def fit(
         self,
@@ -55,8 +56,10 @@ class RegistryExpertModel:
         self.backends_ = {
             "xgb_cox": m_cox_gb.backend_,
             "xgb_aft": m_aft.backend_,
-            "cox_l2": "cox_l2",
+            "cox_l2": m_cox_l2.backend_,
         }
+        parts = ",".join(f"{k}={v}" for k, v in self.backends_.items())
+        self.backend_ = f"blend({parts})"
         return self
 
     def predict(self, X: pd.DataFrame) -> np.ndarray:

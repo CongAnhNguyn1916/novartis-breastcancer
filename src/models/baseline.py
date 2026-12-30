@@ -10,6 +10,7 @@ class RidgeSurvivalRiskModel:
         self.alpha = float(alpha)
         self.preprocessor_ = TabularPreprocessor()
         self.model_ = Ridge(alpha=self.alpha)
+        self.backend_: str = "unfitted"
 
     def fit(
         self,
@@ -27,6 +28,7 @@ class RidgeSurvivalRiskModel:
 
         X_scaled = self.preprocessor_.fit_transform(X)
         self.model_.fit(X_scaled, risk_target, sample_weight=sample_weight)
+        self.backend_ = "sklearn_ridge_proxy"
         return self
 
     def predict(self, X: pd.DataFrame) -> np.ndarray:

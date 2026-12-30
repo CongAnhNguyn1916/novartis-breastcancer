@@ -28,6 +28,15 @@ def resolve_config_path(filename: str = "competition.yaml") -> Path:
     return (PROJECT_ROOT / "configs" / filename).resolve()
 
 
+def resolve_external_pack_dir(path: Optional[Union[str, Path]] = None) -> Path:
+    if path is not None and str(path).strip() != "":
+        return Path(path).expanduser().resolve()
+    env_dir = os.environ.get("NOVARTIS_EXTERNAL_DIR")
+    if env_dir is not None and env_dir.strip() != "":
+        return Path(env_dir).expanduser().resolve()
+    return (resolve_data_dir() / "external_data_pack").resolve()
+
+
 def compute_file_sha256(path: Union[str, Path], chunk_size: int = 65536) -> str:
     file_path = Path(path)
     digest = hashlib.sha256()

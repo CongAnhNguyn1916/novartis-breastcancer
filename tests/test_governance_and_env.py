@@ -23,9 +23,10 @@ def test_source_manifest_blocks_unverified_external_sources():
     assert len(rows) >= 2
     for row in rows:
         if row["source_id"] != "novartis_zip":
-            assert row["permission_status"] == "pending_verification"
             assert row["competition_allowed"] == "false"
-            assert row["download_allowed"] == "false"
+            assert row["endpoint_compatible"] == "false"
+            if row["permission_status"] == "pending_verification":
+                assert row["download_allowed"] == "false"
 
 
 def test_clean_auxiliary_table_preserves_raw_and_flags_inverted_dates():

@@ -89,6 +89,7 @@ class CoxRidgeModel:
         self.coef_: Optional[np.ndarray] = None
         self.n_iter_: int = 0
         self.converged_: bool = False
+        self.backend_: str = "unfitted"
 
     def fit(
         self,
@@ -110,6 +111,7 @@ class CoxRidgeModel:
         if n_features == 0:
             self.coef_ = np.zeros(0, dtype=np.float64)
             self.converged_ = True
+            self.backend_ = "scipy_cox_breslow_l2"
             return self
 
         if self.use_schema_preprocessor:
@@ -120,6 +122,7 @@ class CoxRidgeModel:
             if active is None or not np.any(active):
                 self.coef_ = np.zeros(n_features, dtype=np.float64)
                 self.converged_ = True
+                self.backend_ = "scipy_cox_breslow_l2"
                 return self
             X_active = X_scaled[:, active]
 
@@ -137,6 +140,7 @@ class CoxRidgeModel:
         self.coef_ = full_coef
         self.n_iter_ = int(getattr(result, "nit", 0))
         self.converged_ = bool(result.success)
+        self.backend_ = "scipy_cox_breslow_l2"
         return self
 
     def predict(self, X: pd.DataFrame) -> np.ndarray:

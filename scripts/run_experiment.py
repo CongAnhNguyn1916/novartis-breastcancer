@@ -1,4 +1,5 @@
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -40,6 +41,19 @@ def _get_git_sha() -> str:
     except Exception:
         pass
     return "unknown"
+
+
+def _append_holdout_unlock_audit(entry: dict) -> None:
+    audit_path = PROJECT_ROOT / "experiments" / "private" / "holdout_unlock_audit.json"
+    audit_path.parent.mkdir(parents=True, exist_ok=True)
+    records = []
+    if audit_path.is_file():
+        try:
+            records = json.loads(audit_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            records = []
+    records.append(entry)
+    audit_path.write_text(json.dumps(records, indent=2), encoding="utf-8")
 
 
 def _build_model_factory(
@@ -89,11 +103,23 @@ def main() -> int:
     )
     parser.add_argument("--feature-mode", choices=("main", "main_plus_aux"), default="main")
     parser.add_argument("--blocks", default=None)
+    parser.add_argument(
+        "--main-subset",
+        choices=("full", "core_only", "core_plus_mh", "core_plus_mh_cm"),
+        default="full",
+    )
     parser.add_argument("--include-process", action="store_true")
+    parser.add_argument("--include-interactions", action="store_true")
     parser.add_argument("--drop-ae-block", action="store_true")
     parser.add_argument("--use-schema-preprocessor", action="store_true")
     parser.add_argument("--add-missing-indicators", action="store_true")
     parser.add_argument("--run-stress", action="store_true")
+    parser.add_argument(
+        "--split-mode",
+        choices=("fixed_cv", "holdout_60_20_20"),
+        default="fixed_cv",
+    )
+    parser.add_argument("--unlock-holdout-test", action="store_true")
     parser.add_argument("--alpha", type=float, default=10.0)
     parser.add_argument("--n-folds", type=int, default=5)
     parser.add_argument("--seeds", default="17,43,71")
@@ -115,7 +141,15 @@ def main() -> int:
     from src.features.pipeline import build_feature_matrix, build_v2_feature_matrix
     from src.tracking.registry import ExperimentTracker, compute_config_hash
     from src.validation.cv import repeated_cv_evaluate
-    from src.validation.splits import create_fixed_splits, load_splits, save_splits
+    from src.validation.splits import (
+        create_fixed_splits,
+        create_holdout_split_60_20_20,
+        evaluate_with_holdout_60_20_20,
+        load_holdout_split,
+        load_splits,
+        save_holdout_split,
+        save_splits,
+    )
     from src.validation.stress import run_stress_suite
 
     t_start = time.monotonic()
@@ -147,8 +181,14 @@ def main() -> int:
             blocks=blocks,
             include_process=args.include_process,
             drop_ae_block=args.drop_ae_block,
+            main_subset=args.main_subset,
+            include_interactions=args.include_interactions,
         )
         feature_set_label = ",".join(blocks)
+        if args.main_subset != "full":
+            feature_set_label += f"[{args.main_subset}]"
+        if args.include_interactions:
+            feature_set_label += "+int"
         if args.include_process:
             feature_set_label += "+proc"
         if args.drop_ae_block:
@@ -173,6 +213,83 @@ def main() -> int:
 
     dataset_hash = compute_dataset_hash(data_dir)
     seeds = _parse_seeds(args.seeds)
+    model_factory = _build_model_factory(
+        model_name=args.model,
+        alpha=args.alpha,
+        use_schema_preprocessor=args.use_schema_preprocessor,
+        add_missing_indicators=args.add_missing_indicators,
+    )
+
+    if args.split_mode == "holdout_60_20_20":
+        holdout_path = (
+            Path(args.split_path)
+            if args.split_path
+            else PROJECT_ROOT / "experiments" / "private" / "splits" / "holdout_60_20_20.json"
+        )
+        if not holdout_path.is_absolute():
+            holdout_path = (PROJECT_ROOT / holdout_path).resolve()
+        if holdout_path.is_file():
+            holdout_artifact = load_holdout_split(
+                holdout_path,
+                expected_dataset_hash=dataset_hash,
+                expected_n_samples=len(train_df),
+            )
+        else:
+            holdout_artifact = create_holdout_split_60_20_20(
+                df=train_df,
+                seed=seeds[0],
+                dataset_hash=dataset_hash,
+            )
+            save_holdout_split(holdout_artifact, holdout_path)
+
+        holdout_res = evaluate_with_holdout_60_20_20(
+            df=train_df,
+            model_factory=model_factory,
+            feature_cols=feature_cols,
+            holdout_artifact=holdout_artifact,
+            inner_n_folds=args.n_folds,
+            seed=seeds[0],
+            unlock_test=args.unlock_holdout_test,
+        )
+        backend_name = ",".join(holdout_res["backends_executed"])
+        elapsed_total = float(time.monotonic() - t_start)
+        run_id = args.run_id or f"H23-holdout-{args.model}-{feature_set_label}"
+        if args.unlock_holdout_test:
+            _append_holdout_unlock_audit(
+                {
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "run_id": run_id,
+                    "split_id": holdout_res["split_id"],
+                    "model": args.model,
+                    "backend": backend_name,
+                    "feature_set": feature_set_label,
+                    "holdout_test_c_registry": holdout_res["holdout_test_c_registry"],
+                }
+            )
+        out = {
+            "run_id": run_id,
+            "split_mode": "holdout_60_20_20",
+            "split_id": holdout_res["split_id"],
+            "model": args.model,
+            "backend": backend_name,
+            "feature_set": feature_set_label,
+            "n_features": len(feature_cols),
+            "train_cv_mean": round(holdout_res["train_cv_mean"], 6),
+            "train_cv_std": round(holdout_res["train_cv_std"], 6),
+            "val_c_registry": round(holdout_res["val_c_registry"], 6),
+            "test_locked": holdout_res["test_locked"],
+            "holdout_test_c_registry": (
+                round(holdout_res["holdout_test_c_registry"], 6)
+                if holdout_res["holdout_test_c_registry"] is not None
+                else None
+            ),
+            "is_internal_holdout": holdout_res["is_internal_holdout"],
+            "c_trial": None,
+            "official_score": None,
+            "runtime_sec": round(elapsed_total, 4),
+        }
+        print(json.dumps(out, indent=2))
+        return 0
 
     split_path = (
         Path(args.split_path)
@@ -214,12 +331,6 @@ def main() -> int:
         active_artifact["seeds"] = seeds
         active_artifact["folds"] = requested
 
-    model_factory = _build_model_factory(
-        model_name=args.model,
-        alpha=args.alpha,
-        use_schema_preprocessor=args.use_schema_preprocessor,
-        add_missing_indicators=args.add_missing_indicators,
-    )
     cv_res = repeated_cv_evaluate(
         df=train_df,
         model_factory=model_factory,
@@ -247,30 +358,18 @@ def main() -> int:
             "selection_slices": stress_res["selection_slices"]["slices"],
         }
 
-    import importlib.util
-
-    if args.model == "xgb_cox":
-        backend_name = (
-            "xgboost" if importlib.util.find_spec("xgboost") else "sklearn_gb_cox_fallback"
-        )
-    elif args.model == "xgb_aft":
-        backend_name = (
-            "xgboost" if importlib.util.find_spec("xgboost") else "scipy_lognormal_aft_fallback"
-        )
-    elif args.model == "rsf":
-        backend_name = (
-            "sksurv" if importlib.util.find_spec("sksurv") else "nelson_aalen_forest_fallback"
-        )
-    else:
-        backend_name = args.model
+    backend_name = ",".join(cv_res["backends_executed"])
     elapsed_total = float(time.monotonic() - t_start)
 
     config = {
         "model": args.model,
+        "backend": backend_name,
         "alpha": args.alpha,
         "feature_set": feature_set_label,
         "blocks": blocks,
+        "main_subset": args.main_subset,
         "include_process": bool(args.include_process),
+        "include_interactions": bool(args.include_interactions),
         "drop_ae_block": bool(args.drop_ae_block),
         "use_schema_preprocessor": bool(args.use_schema_preprocessor),
         "add_missing_indicators": bool(args.add_missing_indicators),
@@ -293,7 +392,9 @@ def main() -> int:
         "code_version": _get_git_sha(),
         "feature_set": feature_set_label,
         "blocks": blocks,
+        "main_subset": args.main_subset,
         "include_process": bool(args.include_process),
+        "include_interactions": bool(args.include_interactions),
         "drop_ae_block": bool(args.drop_ae_block),
         "use_schema_preprocessor": bool(args.use_schema_preprocessor),
         "add_missing_indicators": bool(args.add_missing_indicators),

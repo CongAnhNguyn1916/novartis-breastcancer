@@ -12,6 +12,7 @@ CV_RESULT_FIELDS = [
     "experiment_id",
     "timestamp",
     "model_name",
+    "backend",
     "config_hash",
     "code_version",
     "cv_mean",
@@ -40,6 +41,55 @@ def compute_config_hash(config: Dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
+def _validate_run_consistency(
+    run_record: Dict[str, Any],
+    fold_records: List[Dict[str, Any]],
+    oof_by_seed: Optional[Dict[int, np.ndarray]] = None,
+) -> None:
+    run_id = str(run_record["run_id"])
+    seeds = sorted(int(s) for s in run_record.get("seeds", []))
+    n_folds = int(run_record.get("n_folds", 0))
+
+    if oof_by_seed is not None and seeds:
+        oof_seeds = sorted(int(s) for s in oof_by_seed.keys())
+        if oof_seeds != seeds:
+            raise ValueError(
+                f"{run_id}: oof_by_seed keys {oof_seeds} do not match run seeds {seeds}"
+            )
+
+    if not fold_records:
+        return
+
+    if seeds and n_folds > 0:
+        expected_count = len(seeds) * n_folds
+        if len(fold_records) != expected_count:
+            raise ValueError(
+                f"{run_id}: expected {expected_count} fold records, got {len(fold_records)}"
+            )
+        fold_seeds = sorted({int(r["seed"]) for r in fold_records})
+        if fold_seeds != seeds:
+            raise ValueError(
+                f"{run_id}: fold_records seeds {fold_seeds} do not match run seeds {seeds}"
+            )
+
+    c_vals = [float(r["c_registry"]) for r in fold_records if r.get("c_registry") not in (None, "")]
+    if len(c_vals) == len(fold_records) and c_vals:
+        actual_mean = float(np.mean(c_vals))
+        actual_std = float(np.std(c_vals, ddof=0))
+        if run_record.get("c_registry") is not None:
+            rec_mean = float(run_record["c_registry"])
+            if abs(actual_mean - rec_mean) > 1e-6:
+                raise ValueError(
+                    f"{run_id}: c_registry={rec_mean:.6f} disagrees with fold mean={actual_mean:.6f}"
+                )
+        if run_record.get("c_registry_std") is not None:
+            rec_std = float(run_record["c_registry_std"])
+            if abs(actual_std - rec_std) > 1e-6:
+                raise ValueError(
+                    f"{run_id}: c_registry_std={rec_std:.6f} disagrees with fold std={actual_std:.6f}"
+                )
+
+
 class ExperimentTracker:
     def __init__(self, experiments_dir: Union[str, Path]) -> None:
         self.experiments_dir = Path(experiments_dir)
@@ -62,17 +112,34 @@ class ExperimentTracker:
         self.registry_path.parent.mkdir(parents=True, exist_ok=True)
         self.registry_path.write_text(json.dumps(registry, indent=2), encoding="utf-8")
 
-    def _append_cv_result(self, row: Dict[str, Any]) -> None:
+    def _format_cv_row(self, rec: Dict[str, Any]) -> Dict[str, Any]:
+        seeds_val = rec.get("seeds", [])
+        seeds_str = ",".join(str(s) for s in seeds_val) if isinstance(seeds_val, list) else str(seeds_val)
+        return {
+            "experiment_id": rec.get("run_id", ""),
+            "timestamp": rec.get("timestamp", ""),
+            "model_name": rec.get("model", ""),
+            "backend": rec.get("backend", ""),
+            "config_hash": rec.get("config_hash", ""),
+            "code_version": rec.get("code_version", ""),
+            "cv_mean": "" if rec.get("c_registry") is None else f"{float(rec['c_registry']):.6f}",
+            "cv_std": "" if rec.get("c_registry_std") is None else f"{float(rec['c_registry_std']):.6f}",
+            "domain_shift_score": "",
+            "runtime_seconds": "" if rec.get("runtime_sec") is None else f"{float(rec['runtime_sec']):.4f}",
+            "seeds": seeds_str,
+            "n_folds": rec.get("n_folds", ""),
+            "status": rec.get("state", "completed"),
+        }
+
+    def rebuild_cv_results_from_registry(self) -> Path:
+        registry = self._load_registry()
         self.cv_results_path.parent.mkdir(parents=True, exist_ok=True)
-        write_header = (
-            not self.cv_results_path.exists()
-            or self.cv_results_path.stat().st_size == 0
-        )
-        with self.cv_results_path.open("a", encoding="utf-8", newline="") as handle:
+        with self.cv_results_path.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=CV_RESULT_FIELDS)
-            if write_header:
-                writer.writeheader()
-            writer.writerow(row)
+            writer.writeheader()
+            for item in registry["experiments"]:
+                writer.writerow(self._format_cv_row(item))
+        return self.cv_results_path
 
     def record_run(
         self,
@@ -80,6 +147,8 @@ class ExperimentTracker:
         fold_records: List[Dict[str, Any]],
         oof_by_seed: Optional[Dict[int, np.ndarray]] = None,
     ) -> Path:
+        _validate_run_consistency(run_record, fold_records, oof_by_seed=oof_by_seed)
+
         run_id = str(run_record["run_id"])
         timestamp = run_record.get("timestamp") or datetime.now(timezone.utc).isoformat()
         stored_record = dict(run_record)
@@ -92,24 +161,7 @@ class ExperimentTracker:
         experiments.append(stored_record)
         registry["experiments"] = experiments
         self._write_registry(registry)
-
-        seeds_val = stored_record.get("seeds", [])
-        seeds_str = ",".join(str(s) for s in seeds_val) if isinstance(seeds_val, list) else str(seeds_val)
-        cv_row = {
-            "experiment_id": run_id,
-            "timestamp": timestamp,
-            "model_name": stored_record.get("model", ""),
-            "config_hash": stored_record.get("config_hash", ""),
-            "code_version": stored_record.get("code_version", ""),
-            "cv_mean": "" if stored_record.get("c_registry") is None else f"{float(stored_record['c_registry']):.6f}",
-            "cv_std": "" if stored_record.get("c_registry_std") is None else f"{float(stored_record['c_registry_std']):.6f}",
-            "domain_shift_score": "",
-            "runtime_seconds": "" if stored_record.get("runtime_sec") is None else f"{float(stored_record['runtime_sec']):.4f}",
-            "seeds": seeds_str,
-            "n_folds": stored_record.get("n_folds", ""),
-            "status": stored_record.get("state", "completed"),
-        }
-        self._append_cv_result(cv_row)
+        self.rebuild_cv_results_from_registry()
 
         run_dir = self.private_runs_dir / run_id
         run_dir.mkdir(parents=True, exist_ok=True)

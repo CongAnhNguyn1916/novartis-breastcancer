@@ -48,7 +48,7 @@ def _git_sha() -> str:
     return "unknown"
 
 
-def _evaluate_extra_seeds(df: pd.DataFrame, feature_cols, split_artifact):
+def _evaluate_experts_on_splits(df: pd.DataFrame, feature_cols, split_artifact):
     y_event = df["PROGRESS"].to_numpy(dtype=np.int64)
     y_time = df["PROGRESSDAY"].to_numpy(dtype=np.float64)
     X = df.loc[:, list(feature_cols)]
@@ -60,6 +60,7 @@ def _evaluate_extra_seeds(df: pd.DataFrame, feature_cols, split_artifact):
         for k in keys
     }
     fold_records = {k: [] for k in keys}
+    backends_seen = {}
 
     for seed in split_artifact["seeds"]:
         seed_int = int(seed)
@@ -78,6 +79,16 @@ def _evaluate_extra_seeds(df: pd.DataFrame, feature_cols, split_artifact):
             m_rsf = RandomSurvivalForestModel(
                 n_estimators=60, max_depth=4, min_samples_leaf=20, random_state=17
             ).fit(X.iloc[tr], y_time[tr], y_event[tr])
+
+            backends_seen = {
+                "gbcox": m_gb.backend_,
+                "aft": m_aft.backend_,
+                "cox_l2": m_cox.backend_,
+                "rsf": m_rsf.backend_,
+                "registry_blend": f"blend(xgb_cox={m_gb.backend_},xgb_aft={m_aft.backend_},cox_l2={m_cox.backend_})",
+                "equal_blend": f"blend(xgb_cox={m_gb.backend_},xgb_aft={m_aft.backend_},rsf={m_rsf.backend_})",
+                "robust_blend": f"blend(rsf={m_rsf.backend_},cox_l2={m_cox.backend_})",
+            }
 
             p_gb = m_gb.predict(X.iloc[va])
             p_aft = m_aft.predict(X.iloc[va])
@@ -117,7 +128,7 @@ def _evaluate_extra_seeds(df: pd.DataFrame, feature_cols, split_artifact):
         }
         for k in keys
     }
-    return summary, fold_records, oofs
+    return summary, fold_records, oofs, backends_seen
 
 
 def main() -> int:
@@ -188,6 +199,11 @@ def main() -> int:
     )
     print(f"stage=bootstrap done elapsed={time.monotonic() - t0:.1f}s", flush=True)
 
+    fixed_summary, fixed_folds, fixed_oofs, fixed_backends = _evaluate_experts_on_splits(
+        df, feature_cols, fixed_v2
+    )
+    print(f"stage=fixed_v2_experts done elapsed={time.monotonic() - t0:.1f}s", flush=True)
+
     reg_stress = run_stress_suite(
         df=df,
         feature_cols=feature_cols,
@@ -196,8 +212,6 @@ def main() -> int:
         split_artifact=fixed_v2,
         seed=17,
     )
-    print(f"stage=registry_stress done elapsed={time.monotonic() - t0:.1f}s", flush=True)
-
     rob_stress = run_stress_suite(
         df=df,
         feature_cols=feature_cols,
@@ -206,7 +220,7 @@ def main() -> int:
         split_artifact=fixed_v2,
         seed=17,
     )
-    print(f"stage=robust_stress done elapsed={time.monotonic() - t0:.1f}s", flush=True)
+    print(f"stage=stress done elapsed={time.monotonic() - t0:.1f}s", flush=True)
 
     extra_seeds = (101, 211, 307)
     extra_splits = create_fixed_splits(
@@ -217,13 +231,18 @@ def main() -> int:
         dataset_hash=dataset_hash,
         split_id="extra_locked_seeds",
     )
-    extra_summary, extra_folds, extra_oofs = _evaluate_extra_seeds(df, feature_cols, extra_splits)
+    extra_summary, extra_folds, extra_oofs, extra_backends = _evaluate_experts_on_splits(
+        df, feature_cols, extra_splits
+    )
     print(f"stage=extra_seeds done elapsed={time.monotonic() - t0:.1f}s", flush=True)
 
     tracker = ExperimentTracker(PROJECT_ROOT / "experiments")
     code_ver = _git_sha()
     total_elapsed = float(time.monotonic() - t0)
 
+    nested_backend = ",".join(
+        f"{k}={','.join(v)}" for k, v in nested_res["backends_executed"].items()
+    )
     for key, run_id, desc in (
         ("equal_blend", "V2-H18-nested-equal-blend", "Equal rank blend of gbcox+aft+rsf"),
         ("nested_opt_blend", "V2-H18-nested-opt-blend", "Inner-CV simplex optimized rank blend"),
@@ -240,6 +259,7 @@ def main() -> int:
                 "feature_set": "main,ecog,prior-ae",
                 "n_features": len(feature_cols),
                 "model": key,
+                "backend": f"nested_blend({nested_backend})",
                 "metric_id": nested_res["metric_id"],
                 "seeds": fixed_v2["seeds"],
                 "n_folds": fixed_v2["n_folds"],
@@ -251,15 +271,15 @@ def main() -> int:
                 "hypothesis": desc,
                 "state": "completed",
             },
-            fold_records=[],
+            fold_records=nested_res["fold_records"][key],
             oof_by_seed=nested_res["oof_by_seed"][key],
         )
 
-    for run_id, model_name, stress_res, extra_key in (
-        ("V2-H15-registry-expert", "registry_expert", reg_stress, "registry_blend"),
-        ("V2-H15-robust-expert", "robust_expert", rob_stress, "robust_blend"),
+    for run_id, model_name, key, stress_res in (
+        ("V2-H15-registry-expert", "registry_expert", "registry_blend", reg_stress),
+        ("V2-H15-robust-expert", "robust_expert", "robust_blend", rob_stress),
     ):
-        cfg = {"run_id": run_id, "split": "fixed_v2", "extra_seeds": list(extra_seeds)}
+        cfg = {"run_id": run_id, "split": "fixed_v2", "backend": fixed_backends[key]}
         tracker.record_run(
             run_record={
                 "run_id": run_id,
@@ -270,36 +290,70 @@ def main() -> int:
                 "feature_set": "main,ecog,prior-ae",
                 "n_features": len(feature_cols),
                 "model": model_name,
+                "backend": fixed_backends[key],
                 "metric_id": nested_res["metric_id"],
                 "seeds": fixed_v2["seeds"],
                 "n_folds": fixed_v2["n_folds"],
-                "c_registry": stress_res["c_registry_base"],
-                "c_registry_std": extra_summary[extra_key]["std"],
+                "c_registry": fixed_summary[key]["mean"],
+                "c_registry_std": fixed_summary[key]["std"],
                 "c_trial": None,
                 "official_score": None,
                 "stress": {
+                    "seed": 17,
+                    "c_registry_base": stress_res["c_registry_base"],
                     "mean_stress_c": stress_res["mean_stress_c"],
                     "worst_drop": stress_res["worst_drop"],
                 },
-                "extra_seeds_c_registry": extra_summary[extra_key]["mean"],
-                "extra_seeds_std": extra_summary[extra_key]["std"],
                 "runtime_sec": total_elapsed,
                 "state": "completed",
             },
-            fold_records=extra_folds[extra_key],
-            oof_by_seed=extra_oofs[extra_key],
+            fold_records=fixed_folds[key],
+            oof_by_seed=fixed_oofs[key],
         )
+
+    for run_id, model_name, key in (
+        ("V2-H19-registry-extra-seeds", "registry_expert", "registry_blend"),
+        ("V2-H19-robust-extra-seeds", "robust_expert", "robust_blend"),
+    ):
+        cfg = {"run_id": run_id, "split": "extra_locked_seeds", "seeds": list(extra_seeds)}
+        tracker.record_run(
+            run_record={
+                "run_id": run_id,
+                "dataset_hash": dataset_hash,
+                "split_id": "extra_locked_seeds",
+                "config_hash": compute_config_hash(cfg),
+                "code_version": code_ver,
+                "feature_set": "main,ecog,prior-ae",
+                "n_features": len(feature_cols),
+                "model": model_name,
+                "backend": extra_backends[key],
+                "metric_id": nested_res["metric_id"],
+                "seeds": list(extra_seeds),
+                "n_folds": 5,
+                "c_registry": extra_summary[key]["mean"],
+                "c_registry_std": extra_summary[key]["std"],
+                "c_trial": None,
+                "official_score": None,
+                "runtime_sec": total_elapsed,
+                "state": "completed",
+            },
+            fold_records=extra_folds[key],
+            oof_by_seed=extra_oofs[key],
+        )
+
+    tracker.rebuild_cv_results_from_registry()
 
     report = {
         "nested_summary": nested_res["summary"],
         "bootstrap_equal_vs_gbcox": boot_eq_vs_gbcox,
         "bootstrap_opt_vs_gbcox": boot_opt_vs_gbcox,
-        "registry_expert_stress": {
+        "fixed_v2_experts": fixed_summary,
+        "registry_expert_stress_s17": {
             "c_registry_base": reg_stress["c_registry_base"],
             "mean_stress_c": reg_stress["mean_stress_c"],
             "worst_drop": reg_stress["worst_drop"],
         },
-        "robust_expert_stress": {
+        "robust_expert_stress_s17": {
             "c_registry_base": rob_stress["c_registry_base"],
             "mean_stress_c": rob_stress["mean_stress_c"],
             "worst_drop": rob_stress["worst_drop"],

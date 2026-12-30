@@ -224,3 +224,197 @@ def create_holdout_split_60_20_20(
             "test": int(np.sum(y_event[test_idx] == 1)),
         },
     }
+
+
+def verify_holdout_split(artifact: Dict[str, Any], n_samples: int) -> None:
+    if int(artifact["n_samples"]) != int(n_samples):
+        raise ValueError(
+            f"holdout n_samples mismatch: artifact={artifact['n_samples']}, data={n_samples}"
+        )
+    train_set = set(int(i) for i in artifact["train_indices"])
+    val_set = set(int(i) for i in artifact["val_indices"])
+    test_set = set(int(i) for i in artifact["test_indices"])
+    if len(train_set) != len(artifact["train_indices"]):
+        raise ValueError("holdout train_indices contains duplicates")
+    if len(val_set) != len(artifact["val_indices"]):
+        raise ValueError("holdout val_indices contains duplicates")
+    if len(test_set) != len(artifact["test_indices"]):
+        raise ValueError("holdout test_indices contains duplicates")
+    if (train_set & val_set) or (train_set & test_set) or (val_set & test_set):
+        raise ValueError("holdout split contains overlapping indices")
+    if (train_set | val_set | test_set) != set(range(n_samples)):
+        raise ValueError("holdout split does not cover all samples")
+
+
+def create_group_holdout_split_60_20_20(
+    df: pd.DataFrame,
+    group_col: str,
+    event_col: str = "PROGRESS",
+    time_col: str = "PROGRESSDAY",
+    seed: int = 17,
+    dataset_hash: Optional[str] = None,
+) -> Dict[str, Any]:
+    if group_col not in df.columns:
+        raise ValueError(f"group column {group_col} missing from dataframe")
+    if df[group_col].isna().any():
+        raise ValueError(f"group column {group_col} contains null values")
+
+    y_event = df[event_col].to_numpy(dtype=int)
+    groups = df[group_col].astype(str)
+    group_counts = groups.value_counts()
+    if len(group_counts) < 3:
+        raise ValueError(
+            f"at least 3 unique groups required in {group_col}; found {len(group_counts)}"
+        )
+
+    rng = np.random.default_rng(int(seed))
+    ordered_groups = list(group_counts.index)
+    rng.shuffle(ordered_groups)
+    ordered_groups.sort(key=lambda g: int(group_counts[g]), reverse=True)
+
+    n_total = len(df)
+    targets = {"train": 0.6 * n_total, "val": 0.2 * n_total, "test": 0.2 * n_total}
+    assigned_groups: Dict[str, List[str]] = {"train": [], "val": [], "test": []}
+    assigned_sizes: Dict[str, int] = {"train": 0, "val": 0, "test": 0}
+
+    for idx, grp in enumerate(ordered_groups):
+        if idx < 3:
+            bucket = ("train", "val", "test")[idx]
+        else:
+            bucket = max(
+                ("train", "val", "test"),
+                key=lambda b: (targets[b] - assigned_sizes[b]) / targets[b],
+            )
+        assigned_groups[bucket].append(grp)
+        assigned_sizes[bucket] += int(group_counts[grp])
+
+    train_idx = np.flatnonzero(groups.isin(assigned_groups["train"]).to_numpy())
+    val_idx = np.flatnonzero(groups.isin(assigned_groups["val"]).to_numpy())
+    test_idx = np.flatnonzero(groups.isin(assigned_groups["test"]).to_numpy())
+
+    artifact = {
+        "split_id": f"group_holdout_60_20_20_{group_col}_seed_{int(seed)}",
+        "dataset_hash": dataset_hash,
+        "seed": int(seed),
+        "n_samples": int(n_total),
+        "group_col": group_col,
+        "stratification": "group_greedy_60_20_20",
+        "is_internal_holdout": True,
+        "groups": assigned_groups,
+        "train_indices": [int(i) for i in train_idx.tolist()],
+        "val_indices": [int(i) for i in val_idx.tolist()],
+        "test_indices": [int(i) for i in test_idx.tolist()],
+        "counts": {
+            "train": int(len(train_idx)),
+            "val": int(len(val_idx)),
+            "test": int(len(test_idx)),
+        },
+        "events": {
+            "train": int(np.sum(y_event[train_idx] == 1)),
+            "val": int(np.sum(y_event[val_idx] == 1)),
+            "test": int(np.sum(y_event[test_idx] == 1)),
+        },
+    }
+    verify_holdout_split(artifact, n_total)
+    return artifact
+
+
+def save_holdout_split(artifact: Dict[str, Any], path: Union[str, Path]) -> Path:
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    verify_holdout_split(artifact, int(artifact["n_samples"]))
+    out_path.write_text(json.dumps(artifact, indent=2), encoding="utf-8")
+    return out_path
+
+
+def load_holdout_split(
+    path: Union[str, Path],
+    expected_dataset_hash: Optional[str] = None,
+    expected_n_samples: Optional[int] = None,
+) -> Dict[str, Any]:
+    in_path = Path(path)
+    artifact = json.loads(in_path.read_text(encoding="utf-8"))
+    if expected_dataset_hash is not None and artifact.get("dataset_hash") != expected_dataset_hash:
+        raise ValueError(
+            f"dataset_hash mismatch for holdout {in_path}: "
+            f"expected {expected_dataset_hash}, got {artifact.get('dataset_hash')}"
+        )
+    n_samples = int(expected_n_samples) if expected_n_samples is not None else int(artifact["n_samples"])
+    verify_holdout_split(artifact, n_samples)
+    return artifact
+
+
+def evaluate_with_holdout_60_20_20(
+    df: pd.DataFrame,
+    model_factory,
+    feature_cols: Sequence[str],
+    holdout_artifact: Dict[str, Any],
+    event_col: str = "PROGRESS",
+    time_col: str = "PROGRESSDAY",
+    inner_n_folds: int = 5,
+    seed: int = 17,
+    unlock_test: bool = False,
+    refit_train_plus_val: bool = True,
+) -> Dict[str, Any]:
+    from .metrics import METRIC_ID, harrell_c_index
+
+    verify_holdout_split(holdout_artifact, len(df))
+    y_event = df[event_col].to_numpy(dtype=int)
+    y_time = df[time_col].to_numpy(dtype=float)
+    X = df.loc[:, list(feature_cols)]
+
+    train_idx = np.asarray(holdout_artifact["train_indices"], dtype=int)
+    val_idx = np.asarray(holdout_artifact["val_indices"], dtype=int)
+    test_idx = np.asarray(holdout_artifact["test_indices"], dtype=int)
+
+    inner_labels, _ = build_stratification_labels(
+        y_time[train_idx],
+        y_event[train_idx],
+        n_folds=inner_n_folds,
+        max_time_bins=4,
+    )
+    skf = StratifiedKFold(n_splits=inner_n_folds, shuffle=True, random_state=int(seed))
+    inner_scores: List[float] = []
+    backends_seen = set()
+
+    for rel_tr, rel_va in skf.split(train_idx, inner_labels):
+        tr = train_idx[rel_tr]
+        va = train_idx[rel_va]
+        m = model_factory()
+        m.fit(X.iloc[tr], y_time[tr], y_event[tr])
+        backends_seen.add(str(getattr(m, "backend_", type(m).__name__)))
+        preds = np.asarray(m.predict(X.iloc[va]), dtype=float)
+        inner_scores.append(harrell_c_index(y_time[va], y_event[va], preds))
+
+    m_val = model_factory()
+    m_val.fit(X.iloc[train_idx], y_time[train_idx], y_event[train_idx])
+    backends_seen.add(str(getattr(m_val, "backend_", type(m_val).__name__)))
+    val_preds = np.asarray(m_val.predict(X.iloc[val_idx]), dtype=float)
+    val_c = harrell_c_index(y_time[val_idx], y_event[val_idx], val_preds)
+
+    holdout_test_c: Optional[float] = None
+    test_locked = not bool(unlock_test)
+    if unlock_test:
+        fit_idx = np.concatenate([train_idx, val_idx]) if refit_train_plus_val else train_idx
+        m_test = model_factory()
+        m_test.fit(X.iloc[fit_idx], y_time[fit_idx], y_event[fit_idx])
+        backends_seen.add(str(getattr(m_test, "backend_", type(m_test).__name__)))
+        test_preds = np.asarray(m_test.predict(X.iloc[test_idx]), dtype=float)
+        holdout_test_c = harrell_c_index(y_time[test_idx], y_event[test_idx], test_preds)
+
+    return {
+        "metric_id": METRIC_ID,
+        "split_id": holdout_artifact["split_id"],
+        "is_internal_holdout": bool(holdout_artifact.get("is_internal_holdout", True)),
+        "backends_executed": sorted(backends_seen),
+        "train_cv_mean": float(np.mean(inner_scores)),
+        "train_cv_std": float(np.std(inner_scores, ddof=0)),
+        "train_cv_scores": inner_scores,
+        "val_c_registry": float(val_c),
+        "test_locked": test_locked,
+        "holdout_test_c_registry": holdout_test_c,
+        "counts": holdout_artifact["counts"],
+        "events": holdout_artifact["events"],
+        "c_trial": None,
+        "official_score": None,
+    }

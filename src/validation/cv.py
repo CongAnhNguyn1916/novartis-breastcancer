@@ -42,6 +42,7 @@ def repeated_cv_evaluate(
     fold_records: List[Dict[str, Any]] = []
     seed_scores: Dict[int, List[float]] = {}
     oof_by_seed: Dict[int, np.ndarray] = {}
+    backends_seen = set()
     rank_accumulator = np.zeros(len(df), dtype=float)
 
     for seed in active_seeds:
@@ -57,6 +58,7 @@ def repeated_cv_evaluate(
             t0 = time.monotonic()
             model = model_factory()
             model.fit(X.iloc[train_idx], y_time[train_idx], y_event[train_idx])
+            backends_seen.add(str(getattr(model, "backend_", type(model).__name__)))
             val_preds = np.asarray(model.predict(X.iloc[val_idx]), dtype=float)
             score, n_pairs, n_events = harrell_c_index_with_counts(
                 y_time[val_idx], y_event[val_idx], val_preds
@@ -92,6 +94,7 @@ def repeated_cv_evaluate(
     return {
         "metric_id": METRIC_ID,
         "split_id": splits.get("split_id", "fixed_v2"),
+        "backends_executed": sorted(backends_seen),
         "cv_mean": cv_mean,
         "cv_std": cv_std,
         "c_registry_mean": cv_mean,
@@ -196,6 +199,8 @@ def nested_cv_evaluate(
         for k in all_keys
     }
     chosen_weights_log: List[Dict[str, Any]] = []
+    backends_by_model: Dict[str, set] = {name: set() for name in model_names}
+    fold_records_by_key: Dict[str, List[Dict[str, Any]]] = {k: [] for k in all_keys}
 
     for seed in split_artifact["seeds"]:
         seed_int = int(seed)
@@ -252,22 +257,44 @@ def nested_cv_evaluate(
             for name in model_names:
                 m_out = model_factories[name]()
                 m_out.fit(X.iloc[train_idx], y_time[train_idx], y_event[train_idx])
+                backends_by_model[name].add(str(getattr(m_out, "backend_", type(m_out).__name__)))
                 p_val = np.asarray(m_out.predict(X.iloc[val_idx]), dtype=np.float64)
                 outer_preds.append(p_val)
                 c_val = harrell_c_index(y_time[val_idx], y_event[val_idx], p_val)
                 scores_by_key[name].append(c_val)
                 oof_by_key[name][seed_int][val_idx] = p_val
+                fold_records_by_key[name].append(
+                    {
+                        "seed": seed_int,
+                        "fold": fold_idx,
+                        "c_registry": c_val,
+                        "n_val": int(len(val_idx)),
+                        "n_events": int(np.sum(y_event[val_idx] == 1)),
+                        "n_pairs": "",
+                        "runtime_sec": "",
+                    }
+                )
 
             eq_pred = rank_average(outer_preds)
             opt_pred = rank_average(outer_preds, weights=best_w)
-            scores_by_key["equal_blend"].append(
-                harrell_c_index(y_time[val_idx], y_event[val_idx], eq_pred)
-            )
-            scores_by_key["nested_opt_blend"].append(
-                harrell_c_index(y_time[val_idx], y_event[val_idx], opt_pred)
-            )
+            c_eq = harrell_c_index(y_time[val_idx], y_event[val_idx], eq_pred)
+            c_opt = harrell_c_index(y_time[val_idx], y_event[val_idx], opt_pred)
+            scores_by_key["equal_blend"].append(c_eq)
+            scores_by_key["nested_opt_blend"].append(c_opt)
             oof_by_key["equal_blend"][seed_int][val_idx] = eq_pred
             oof_by_key["nested_opt_blend"][seed_int][val_idx] = opt_pred
+            for k_b, c_b in (("equal_blend", c_eq), ("nested_opt_blend", c_opt)):
+                fold_records_by_key[k_b].append(
+                    {
+                        "seed": seed_int,
+                        "fold": fold_idx,
+                        "c_registry": c_b,
+                        "n_val": int(len(val_idx)),
+                        "n_events": int(np.sum(y_event[val_idx] == 1)),
+                        "n_pairs": "",
+                        "runtime_sec": "",
+                    }
+                )
 
     summary: Dict[str, Dict[str, float]] = {}
     for key in all_keys:
@@ -281,8 +308,10 @@ def nested_cv_evaluate(
         "metric_id": METRIC_ID,
         "split_id": split_artifact.get("split_id", "fixed_v2"),
         "model_names": model_names,
+        "backends_executed": {k: sorted(v) for k, v in backends_by_model.items()},
         "summary": summary,
         "fold_scores": scores_by_key,
+        "fold_records": fold_records_by_key,
         "oof_by_seed": oof_by_key,
         "chosen_weights": chosen_weights_log,
         "c_trial": None,

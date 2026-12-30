@@ -80,7 +80,7 @@ sequenceDiagram
 | Determinism | Splits store 0-based integer indices with SHA-256 dataset hashing (`experiments/private/splits/fixed_v2.json`). |
 | Privacy Boundary | Raw CSVs, patient IDs, table audits, split files, and OOF arrays are gitignored under `experiments/private/`. |
 | Runtime Budget | Offline CPU-only execution (`OMP_NUM_THREADS=2`); 7h internal target, 9h competition limit. |
-| Portability & Testing | Data path resolved via `NOVARTIS_DATA_DIR` with relative fallback; 91 automated tests pass with zero warnings (integration tests skip cleanly when data is absent). |
+| Portability & Testing | Data path resolved via `NOVARTIS_DATA_DIR` with relative fallback; 96 automated tests pass with zero warnings (integration tests skip cleanly when data is absent). |
 
 ## Repository Layout
 
@@ -106,6 +106,7 @@ novartis/
 │   │   └── paths.py                # Portable NOVARTIS_DATA_DIR resolver and SHA-256 dataset hash
 │   ├── features/                   # Leakage-safe clinical and longitudinal feature extractors
 │   │   ├── history.py              # Medical history hierarchy selector and rare-code fold audit
+│   │   ├── interactions.py         # Clinical interaction terms across history, ECOG, prior therapy, and exposure
 │   │   ├── longitudinal.py         # Shuffle-invariant sorted daily aggregations (VS, ECOG, ECG, QS)
 │   │   ├── pipeline.py             # Modular V2 block builder and numeric preprocessor
 │   │   ├── prior_therapy.py        # Categorical counts and valid durations (PriorMED/RAD/SUR)
@@ -133,16 +134,17 @@ novartis/
 ├── scripts/                        # Reproducible CLI entrypoints
 │   ├── audit_tables.py             # 9-table / 338-column / 97-MH inventory audit
 │   ├── build_notebook.py           # Programmatic generator for notebooks/Novartis.ipynb
+│   ├── run_a0_a4_experiments.py    # 60/20/20 holdout A0-A4, external cohort, and WHO E0-E3 benchmark runner
 │   ├── run_experiment.py           # Single-model CV, block ablation, and stress runner
 │   └── run_nested_benchmark.py     # Full nested CV, bootstrap, dual-expert, and extra-seed suite
 ├── notebooks/                      # Offline Kaggle inference artifacts
-│   └── Novartis.ipynb              # Self-contained offline CPU training and submission notebook
+│   └── Novartis.ipynb              # 100% standalone offline CPU notebook (zero runtime src/kaggle_manager/configs imports)
 ├── experiments/                    # Tracked experiment metadata (private/ is gitignored)
 │   ├── cv_results.csv              # Summary table of cross-validation runs
 │   ├── leaderboard.csv             # Public/private leaderboard tracking log
 │   ├── registry.json               # Full structured experiment registry
 │   └── submission_history.csv      # Approval and submission audit trail
-└── tests/                          # 91 unit, determinism, and integration tests
+└── tests/                          # 96 unit, determinism, and integration tests
 ```
 
 ## Quickstart
@@ -216,7 +218,7 @@ Stress evaluated on seed 17 (5 folds): missing-block masking (`ecog`, `prior`), 
 |---|---|---|---:|---:|---:|---:|---:|
 | `V2-H11-gbcox-selected` | `xgb_cox` | `sklearn_gb_cox_fallback` | **0.635115** | 0.032380 | **0.625430** | 0.032614 | 27.5214 |
 | `V2-H12-aft-selected-1p0` | `xgb_aft` | `scipy_lognormal_aft_fallback` | 0.627268 | 0.038791 | 0.618031 | 0.032252 | 5.7119 |
-| `V2-H14-cox-selected-stress` | `cox_l2` | `cox_l2` | 0.626222 | 0.041532 | 0.616426 | 0.030888 | 6.2301 |
+| `V2-H14-cox-selected-stress` | `cox_l2` | `scipy_cox_breslow_l2` (legacy label: `cox_l2`) | 0.626222 | 0.041532 | 0.616426 | 0.030888 | 6.2301 |
 | `V2-H12-aft-selected-0p5` | `xgb_aft` | `scipy_lognormal_aft_fallback` | 0.625418 | 0.039600 | 0.615538 | 0.030262 | 8.0319 |
 | `V2-H13-rsf-selected` | `rsf` | `nelson_aalen_forest_fallback` | 0.623536 | **0.026644** | 0.619702 | **0.023184** | 27.9661 |
 
@@ -236,16 +238,16 @@ Conditional within-fold paired OOF bootstrap (250 resamples):
 
 ### Dual-Expert Stress & Held-Out Seeds (`101, 211, 307`)
 
-| expert / blend | composition | stress base (s17) | stress mean | worst_drop | seeds 101/211/307 | std |
-|---|---|---:|---:|---:|---:|---:|
-| `RegistryExpertModel` | `0.5 gbcox + 0.3 aft + 0.2 cox_l2` | **0.641675** | **0.630633** | 0.031563 | **0.641004** | **0.023139** |
-| `equal_blend` | `gbcox + aft + rsf` | — | — | — | 0.638148 | 0.024468 |
-| `gbcox` | single | — | — | — | 0.636166 | 0.025643 |
-| `RobustExpertModel` | `0.6 rsf + 0.4 cox_l2` (15% missing aug) | 0.636531 | 0.628139 | **0.025089** | 0.634443 | 0.023256 |
-| `aft` | single | — | — | — | 0.627410 | 0.020878 |
-| `cox_l2` | single | — | — | — | 0.626191 | 0.021328 |
-| `rsf` | single | — | — | — | 0.623779 | 0.027099 |
+| expert / blend | composition | fixed_v2 (15f) | std | stress base (s17) | stress mean | worst_drop | seeds 101/211/307 | std |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `RegistryExpertModel` | `0.5 gbcox + 0.3 aft + 0.2 cox_l2` | **0.639119** | 0.037682 | **0.641675** | **0.630633** | 0.031563 | **0.641004** | **0.023139** |
+| `equal_blend` | `gbcox + aft + rsf` | 0.637193 | 0.033595 | — | — | — | 0.638148 | 0.024468 |
+| `gbcox` | single | 0.635115 | 0.032380 | — | — | — | 0.636166 | 0.025643 |
+| `RobustExpertModel` | `0.6 rsf + 0.4 cox_l2` (15% missing aug) | 0.633703 | 0.032647 | 0.636531 | 0.628139 | **0.025089** | 0.634443 | 0.023256 |
+| `aft` | single | 0.627268 | 0.038791 | — | — | — | 0.627410 | 0.020878 |
+| `cox_l2` | single | 0.626222 | 0.041532 | — | — | — | 0.626191 | 0.021328 |
+| `rsf` | single | 0.623404 | 0.026021 | — | — | — | 0.623779 | 0.027099 |
 
 ## External Data Governance
 
-Candidate external datasets listed in `configs/source_manifest.csv` (`who_air_quality`, `nci_seer_census`, `msk_chord`, `genie_bpc_brca`, `esme_mbc`) are blocked as `blocked_external` by `src/data/external.py` until permissions, licensing, and endpoint definitions are verified.
+`configs/source_manifest.csv` and `src/data/external.py` audit staged external reference datasets (`verified_local`, `train_allowed=false`, `competition_allowed=false`, `endpoint_compatible=false`) and block naive merging of incompatible endpoints (`OS`, `RFS`, diagnosis) into Novartis `PROGRESS`/`PROGRESSDAY`, while pending cohorts (`nci_seer_census`, `msk_chord`, `genie_bpc_brca`, `esme_mbc`) remain `blocked_external` until permissions, licensing, and endpoint definitions are verified. `src/data/environment.py` supports partial-interval day-weighted environmental exposure linkage with strict future-leakage blocking.

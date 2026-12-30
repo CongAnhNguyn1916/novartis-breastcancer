@@ -96,6 +96,7 @@ class SchemaAwarePreprocessor:
         max_missing_rate: float = 0.98,
         clip_value: float = 10.0,
         add_missing_indicators: bool = False,
+        preserve_rare_binary: bool = True,
     ) -> None:
         self.categorical_unknown_codes: Dict[str, Set[str]] = {
             str(k): _format_code_set(v or [])
@@ -105,6 +106,7 @@ class SchemaAwarePreprocessor:
         self.max_missing_rate = float(max_missing_rate)
         self.clip_value = float(clip_value)
         self.add_missing_indicators = bool(add_missing_indicators)
+        self.preserve_rare_binary = bool(preserve_rare_binary)
 
         self.cat_cols_: List[str] = []
         self.num_cols_: List[str] = []
@@ -133,11 +135,22 @@ class SchemaAwarePreprocessor:
             for idx, col in enumerate(self.num_cols_):
                 col_vals = num_arr[:, idx]
                 miss_rate = float(np.mean(np.isnan(col_vals)))
-                if miss_rate > self.max_missing_rate or miss_rate >= 1.0:
+                if miss_rate >= 1.0:
+                    continue
+                non_nan = col_vals[~np.isnan(col_vals)]
+                uniq = set(np.unique(non_nan).tolist())
+                is_rare_bin = (
+                    self.preserve_rare_binary
+                    and uniq.issubset({0.0, 1.0})
+                    and len(uniq) == 2
+                )
+                if miss_rate > self.max_missing_rate and not is_rare_bin:
                     continue
                 median = float(np.nanmedian(col_vals))
                 filled = np.where(np.isnan(col_vals), median, col_vals)
                 std = float(np.std(filled))
+                if std <= 1e-12 and not is_rare_bin:
+                    continue
                 if std <= 1e-12:
                     continue
                 mean = float(np.mean(filled))

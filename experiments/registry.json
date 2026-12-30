@@ -1351,10 +1351,11 @@
       "dataset_hash": "edc4a93750bce37135999f352fe660195943f189983a15cbd3f7adcff4045a83",
       "split_id": "fixed_v2",
       "config_hash": "e876ea0a2357b703",
-      "code_version": "a6e2259",
+      "code_version": "4f587ea",
       "feature_set": "main,ecog,prior-ae",
       "n_features": 252,
       "model": "equal_blend",
+      "backend": "nested_blend(gbcox=sklearn_gb_cox_fallback,aft=scipy_lognormal_aft_fallback,rsf=nelson_aalen_forest_fallback)",
       "metric_id": "harrell_c_index_breslow_v1",
       "seeds": [
         17,
@@ -1366,20 +1367,21 @@
       "c_registry_std": 0.03359515728948415,
       "c_trial": null,
       "official_score": null,
-      "runtime_sec": 221.8944309379949,
+      "runtime_sec": 343.6354429769999,
       "hypothesis": "Equal rank blend of gbcox+aft+rsf",
       "state": "completed",
-      "timestamp": "2026-12-30T17:06:49.568439+00:00"
+      "timestamp": "2026-12-30T18:12:55.121442+00:00"
     },
     {
       "run_id": "V2-H18-nested-opt-blend",
       "dataset_hash": "edc4a93750bce37135999f352fe660195943f189983a15cbd3f7adcff4045a83",
       "split_id": "fixed_v2",
       "config_hash": "129b31529cb6c3ae",
-      "code_version": "a6e2259",
+      "code_version": "4f587ea",
       "feature_set": "main,ecog,prior-ae",
       "n_features": 252,
       "model": "nested_opt_blend",
+      "backend": "nested_blend(gbcox=sklearn_gb_cox_fallback,aft=scipy_lognormal_aft_fallback,rsf=nelson_aalen_forest_fallback)",
       "metric_id": "harrell_c_index_breslow_v1",
       "seeds": [
         17,
@@ -1391,20 +1393,21 @@
       "c_registry_std": 0.03528001327297219,
       "c_trial": null,
       "official_score": null,
-      "runtime_sec": 221.8944309379949,
+      "runtime_sec": 343.6354429769999,
       "hypothesis": "Inner-CV simplex optimized rank blend",
       "state": "completed",
-      "timestamp": "2026-12-30T17:06:49.625310+00:00"
+      "timestamp": "2026-12-30T18:12:55.136917+00:00"
     },
     {
       "run_id": "V2-H15-registry-expert",
       "dataset_hash": "edc4a93750bce37135999f352fe660195943f189983a15cbd3f7adcff4045a83",
       "split_id": "fixed_v2",
-      "config_hash": "72302d44b6856976",
-      "code_version": "a6e2259",
+      "config_hash": "f593f4775c853215",
+      "code_version": "4f587ea",
       "feature_set": "main,ecog,prior-ae",
       "n_features": 252,
       "model": "registry_expert",
+      "backend": "blend(xgb_cox=sklearn_gb_cox_fallback,xgb_aft=scipy_lognormal_aft_fallback,cox_l2=scipy_cox_breslow_l2)",
       "metric_id": "harrell_c_index_breslow_v1",
       "seeds": [
         17,
@@ -1412,29 +1415,30 @@
         71
       ],
       "n_folds": 5,
-      "c_registry": 0.6416746581273511,
-      "c_registry_std": 0.02313887821106003,
+      "c_registry": 0.6391191858983215,
+      "c_registry_std": 0.03768155865435848,
       "c_trial": null,
       "official_score": null,
       "stress": {
+        "seed": 17,
+        "c_registry_base": 0.6416746581273511,
         "mean_stress_c": 0.6306332400172969,
         "worst_drop": 0.03156345228187463
       },
-      "extra_seeds_c_registry": 0.6410037153400137,
-      "extra_seeds_std": 0.02313887821106003,
-      "runtime_sec": 221.8944309379949,
+      "runtime_sec": 343.6354429769999,
       "state": "completed",
-      "timestamp": "2026-12-30T17:06:49.635829+00:00"
+      "timestamp": "2026-12-30T18:12:55.152023+00:00"
     },
     {
       "run_id": "V2-H15-robust-expert",
       "dataset_hash": "edc4a93750bce37135999f352fe660195943f189983a15cbd3f7adcff4045a83",
       "split_id": "fixed_v2",
-      "config_hash": "12644d8fc99a38b1",
-      "code_version": "a6e2259",
+      "config_hash": "606d946fbcab00b8",
+      "code_version": "4f587ea",
       "feature_set": "main,ecog,prior-ae",
       "n_features": 252,
       "model": "robust_expert",
+      "backend": "blend(rsf=nelson_aalen_forest_fallback,cox_l2=scipy_cox_breslow_l2)",
       "metric_id": "harrell_c_index_breslow_v1",
       "seeds": [
         17,
@@ -1442,19 +1446,69 @@
         71
       ],
       "n_folds": 5,
-      "c_registry": 0.6365310898092659,
-      "c_registry_std": 0.02325595478251973,
+      "c_registry": 0.633702502499263,
+      "c_registry_std": 0.03264743825917818,
       "c_trial": null,
       "official_score": null,
       "stress": {
+        "seed": 17,
+        "c_registry_base": 0.6365310898092659,
         "mean_stress_c": 0.6281386987365403,
         "worst_drop": 0.025089313219759934
       },
-      "extra_seeds_c_registry": 0.6344427534016063,
-      "extra_seeds_std": 0.02325595478251973,
-      "runtime_sec": 221.8944309379949,
+      "runtime_sec": 343.6354429769999,
       "state": "completed",
-      "timestamp": "2026-12-30T17:06:49.642221+00:00"
+      "timestamp": "2026-12-30T18:12:55.169245+00:00"
+    },
+    {
+      "run_id": "V2-H19-registry-extra-seeds",
+      "dataset_hash": "edc4a93750bce37135999f352fe660195943f189983a15cbd3f7adcff4045a83",
+      "split_id": "extra_locked_seeds",
+      "config_hash": "359b2fb0867a98b2",
+      "code_version": "4f587ea",
+      "feature_set": "main,ecog,prior-ae",
+      "n_features": 252,
+      "model": "registry_expert",
+      "backend": "blend(xgb_cox=sklearn_gb_cox_fallback,xgb_aft=scipy_lognormal_aft_fallback,cox_l2=scipy_cox_breslow_l2)",
+      "metric_id": "harrell_c_index_breslow_v1",
+      "seeds": [
+        101,
+        211,
+        307
+      ],
+      "n_folds": 5,
+      "c_registry": 0.6410037153400137,
+      "c_registry_std": 0.02313887821106003,
+      "c_trial": null,
+      "official_score": null,
+      "runtime_sec": 343.6354429769999,
+      "state": "completed",
+      "timestamp": "2026-12-30T18:12:55.187197+00:00"
+    },
+    {
+      "run_id": "V2-H19-robust-extra-seeds",
+      "dataset_hash": "edc4a93750bce37135999f352fe660195943f189983a15cbd3f7adcff4045a83",
+      "split_id": "extra_locked_seeds",
+      "config_hash": "12c979a34238323f",
+      "code_version": "4f587ea",
+      "feature_set": "main,ecog,prior-ae",
+      "n_features": 252,
+      "model": "robust_expert",
+      "backend": "blend(rsf=nelson_aalen_forest_fallback,cox_l2=scipy_cox_breslow_l2)",
+      "metric_id": "harrell_c_index_breslow_v1",
+      "seeds": [
+        101,
+        211,
+        307
+      ],
+      "n_folds": 5,
+      "c_registry": 0.6344427534016063,
+      "c_registry_std": 0.02325595478251973,
+      "c_trial": null,
+      "official_score": null,
+      "runtime_sec": 343.6354429769999,
+      "state": "completed",
+      "timestamp": "2026-12-30T18:12:55.208971+00:00"
     }
   ]
 }

@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 
 from src.data.contracts import AUX_TABLES, validate_merged_table
+from src.features.interactions import build_clinical_interactions
 from src.features.longitudinal import (
     extract_ecg_features,
     extract_ecog_features,
@@ -94,10 +95,14 @@ def build_v2_feature_matrix(
     blocks: Sequence[str] = ("main",),
     include_process: bool = False,
     drop_ae_block: bool = False,
+    main_subset: str = "full",
+    include_interactions: bool = False,
     id_col: str = "USUBJID",
     drop_cols: Sequence[str] = ("PROGRESS", "PROGRESSDAY", "STUDYTYPE"),
     landmark_day: float = 99.0,
 ) -> Tuple[pd.DataFrame, List[str], Dict[str, List[str]]]:
+    if main_subset not in ("full", "core_only", "core_plus_mh", "core_plus_mh_cm"):
+        raise ValueError(f"unsupported main_subset: {main_subset}")
     normalized_blocks = [str(b).strip().lower() for b in blocks if str(b).strip()]
     for blk in normalized_blocks:
         if blk not in SUPPORTED_V2_BLOCKS:
@@ -112,6 +117,8 @@ def build_v2_feature_matrix(
     main_block_cfg = schema.get("main_blocks", {})
     ae_prefixes = tuple(main_block_cfg.get("adverse_events_prefixes", ()))
     ae_cols = set(main_block_cfg.get("adverse_events_cols", ()))
+    mh_prefixes = tuple(main_block_cfg.get("medical_history_prefixes", ("MHSOC_", "MHHLG_", "CMATC_")))
+    mh_cols = set(main_block_cfg.get("medical_history_cols", ("MHCOUNT", "CMCOUNT")))
 
     block_map: Dict[str, List[str]] = {}
     selected_cols: List[str] = []
@@ -122,11 +129,23 @@ def build_v2_feature_matrix(
             for col in main_df.columns
             if col not in excluded and pd.api.types.is_numeric_dtype(main_df[col])
         ]
-        if drop_ae_block:
+        if drop_ae_block or main_subset in ("core_only", "core_plus_mh", "core_plus_mh_cm"):
             main_cols = [
                 col
                 for col in main_cols
                 if col not in ae_cols and not col.startswith(ae_prefixes)
+            ]
+        if main_subset == "core_only":
+            main_cols = [
+                col
+                for col in main_cols
+                if col not in mh_cols and not col.startswith(mh_prefixes)
+            ]
+        elif main_subset == "core_plus_mh":
+            main_cols = [
+                col
+                for col in main_cols
+                if col != "CMCOUNT" and not col.startswith("CMATC_")
             ]
         block_map["main"] = main_cols
         selected_cols.extend(main_cols)
@@ -189,6 +208,12 @@ def build_v2_feature_matrix(
         if include_process and proc_cols:
             block_map[f"{blk}_process"] = list(proc_cols)
             selected_cols.extend(proc_cols)
+
+    if include_interactions:
+        df, int_cols = build_clinical_interactions(df)
+        if int_cols:
+            block_map["interactions"] = list(int_cols)
+            selected_cols.extend(int_cols)
 
     return df, selected_cols, block_map
 

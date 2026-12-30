@@ -2,7 +2,9 @@ from .history import (
     add_mh_presence_feature,
     audit_rare_binary_fold_coverage,
     select_mh_columns,
+    verify_rare_mh_preservation,
 )
+from .interactions import build_clinical_interactions
 from .longitudinal import (
     extract_ecg_features,
     extract_ecog_features,
@@ -29,6 +31,7 @@ __all__ = [
     "TabularPreprocessor",
     "add_mh_presence_feature",
     "audit_rare_binary_fold_coverage",
+    "build_clinical_interactions",
     "build_feature_matrix",
     "build_v2_feature_matrix",
     "extract_ecg_features",
@@ -42,4 +45,5 @@ __all__ = [
     "load_feature_schema",
     "profile_dataframe",
     "select_mh_columns",
+    "verify_rare_mh_preservation",
 ]
