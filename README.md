@@ -6,15 +6,15 @@ A modular, offline-reproducible survival modeling pipeline for right-censored pr
 
 ```mermaid
 flowchart TD
-    A["Clinical & Longitudinal Tables (train.csv + 8 Aux CSVs)"] --> B["Data Contracts & Cleaning (day <= 99, ID & Merge Invariants)"]
-    B --> C["Feature Pipeline (Schema Encoding, Sorted Longitudinal & Prior Therapy)"]
+    A["Clinical and Longitudinal Tables (train.csv + 8 Aux CSVs)"] --> B["Data Contracts and Cleaning (Day 99 Cutoff, ID and Merge Invariants)"]
+    B --> C["Feature Pipeline (Schema Encoding, Sorted Longitudinal and Prior Therapy)"]
     C --> D["Locked Stratified Splits (event x time quartiles)"]
     D --> E["Survival Model Zoo (Cox L2, GB Cox, Log-Normal AFT, Nelson-Aalen RSF)"]
     E --> F["Registry Expert (GB Cox + AFT + Cox L2)"]
     E --> G["Robust Expert (RSF + Missing-Augmented Cox L2)"]
-    F --> H["Domain Router & Within-Domain Rank Normalization"]
+    F --> H["Domain Router and Within-Domain Rank Normalization"]
     G --> H
-    H --> I["Offline Notebook & Submission Governance (Quota, Runtime, Schema, Approval)"]
+    H --> I["Offline Notebook and Submission Governance (Quota, Runtime, Schema, Approval)"]
 ```
 
 ## Use Cases
@@ -25,11 +25,11 @@ flowchart LR
     rev["Reviewer"]
     off["Offline Runtime"]
 
-    uc1["Audit Tables & Enforce Data Contracts"]
-    uc2["Run Controlled CV & Feature Ablations"]
-    uc3["Evaluate Stress Suites & Nested CV"]
-    uc4["Generate & Run Offline Inference Notebook"]
-    uc5["Select Candidates & Gate Submissions"]
+    uc1["Audit Tables and Enforce Data Contracts"]
+    uc2["Run Controlled CV and Feature Ablations"]
+    uc3["Evaluate Stress Suites and Nested CV"]
+    uc4["Generate and Run Offline Inference Notebook"]
+    uc5["Select Candidates and Gate Submissions"]
 
     eng --> uc1
     eng --> uc2
@@ -52,9 +52,9 @@ sequenceDiagram
 
     R->>V: Predictions CSV (per-domain normalized risk)
     V->>M: Schema, unique ID, completeness, finite checks
-    T->>M: Elapsed runtime check (7h target / 9h max)
+    T->>M: Elapsed runtime check (7h target, 9h max)
     Q->>M: Daily CLI quota status (unknown blocks auto-submit)
-    M->>M: Require explicit approval & approver before submit
+    M->>M: Require explicit approval and approver before submit
 ```
 
 ## System Specification
