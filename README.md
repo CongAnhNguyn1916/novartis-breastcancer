@@ -86,63 +86,63 @@ sequenceDiagram
 
 ```text
 novartis/
-  configs/
-    competition.yaml
-    training.yaml
-    feature_schema.yaml
-    source_manifest.csv
-  kaggle_manager/
-    candidate_selector.py
-    quota_checker.py
-    runtime_checker.py
-    submission_manager.py
-    submission_validator.py
-  src/
-    data/
-      clean.py
-      contracts.py
-      environment.py
-      external.py
-      paths.py
-    ensemble/
-      blender.py
-      optimize.py
-    features/
-      history.py
-      longitudinal.py
-      pipeline.py
-      prior_therapy.py
-      schema.py
-    models/
-      baseline.py
-      cox_ridge.py
-      registry.py
-      router.py
-      survival_forest.py
-      trial.py
-      xgb_aft.py
-      xgb_cox.py
-    tracking/
-      registry.py
-    validation/
-      bootstrap.py
-      cv.py
-      metrics.py
-      splits.py
-      stress.py
-  scripts/
-    audit_tables.py
-    build_notebook.py
-    run_experiment.py
-    run_nested_benchmark.py
-  notebooks/
-    Novartis.ipynb
-  experiments/
-    cv_results.csv
-    leaderboard.csv
-    registry.json
-    submission_history.csv
-  tests/
+├── configs/                        # Competition rules, feature schema, and external data manifest
+│   ├── competition.yaml            # Quota limits, runtime budgets, and approval policy
+│   ├── training.yaml               # Default CV folds, seeds, and baseline model settings
+│   ├── feature_schema.yaml         # Categorical codebooks, sentinel values, and block prefixes
+│   └── source_manifest.csv         # External dataset licensing and eligibility registry
+├── kaggle_manager/                 # Submission safety, quota checks, and candidate selection
+│   ├── candidate_selector.py       # Multi-role candidate ranking (CV, stability, stress, runtime)
+│   ├── quota_checker.py            # Kaggle CLI daily quota parser (unknown blocks auto-submit)
+│   ├── runtime_checker.py          # Elapsed runtime tracker against 7h target / 9h limit
+│   ├── submission_manager.py       # Approval-gated submission orchestrator and audit logger
+│   └── submission_validator.py     # Schema, ID uniqueness/completeness, and finite value checks
+├── src/                            # Core survival modeling, feature, and validation library
+│   ├── data/                       # Data contracts, non-destructive cleaning, and governance
+│   │   ├── clean.py                # Standardized auxiliary cleaner and inverted-date flagging
+│   │   ├── contracts.py            # Day <= 99 landmark, key, domain, and merge validators
+│   │   ├── environment.py          # Day-weighted environmental linkage with future-leakage block
+│   │   ├── external.py             # External cohort eligibility gate and schema mapping checks
+│   │   └── paths.py                # Portable NOVARTIS_DATA_DIR resolver and SHA-256 dataset hash
+│   ├── features/                   # Leakage-safe clinical and longitudinal feature extractors
+│   │   ├── history.py              # Medical history hierarchy selector and rare-code fold audit
+│   │   ├── longitudinal.py         # Shuffle-invariant sorted daily aggregations (VS, ECOG, ECG, QS)
+│   │   ├── pipeline.py             # Modular V2 block builder and numeric preprocessor
+│   │   ├── prior_therapy.py        # Categorical counts and valid durations (PriorMED/RAD/SUR)
+│   │   └── schema.py               # Train-fold categorical encoder (__unknown__, __missing__, __other__)
+│   ├── models/                     # Survival estimators, dual experts, and domain routing
+│   │   ├── baseline.py             # Legacy Ridge survival proxy baseline
+│   │   ├── cox_ridge.py            # Exact Breslow partial-likelihood Cox L2 (L-BFGS-B)
+│   │   ├── xgb_cox.py              # Gradient-boosted Cox trees (xgboost or offline fallback)
+│   │   ├── xgb_aft.py              # Right-censored Log-Normal AFT (xgboost or SciPy fallback)
+│   │   ├── survival_forest.py      # Nelson-Aalen random survival forest (sksurv or offline fallback)
+│   │   ├── registry.py             # RegistryExpertModel (GB Cox + Log-Normal AFT + Cox L2)
+│   │   ├── trial.py                # RobustExpertModel (RSF + missingness-augmented Cox L2)
+│   │   └── router.py               # Per-domain inference router with shared-model rollback
+│   ├── ensemble/                   # Rank blending and simplex weight optimization
+│   │   ├── blender.py              # Global and strictly within-domain percentile rank blenders
+│   │   └── optimize.py             # Inner-CV simplex grid search and Spearman correlation matrix
+│   ├── validation/                 # Survival metrics, immutable splits, stress, and bootstrap
+│   │   ├── metrics.py              # Strict pre-cast Harrell C-index and domain-stratified scorer
+│   │   ├── splits.py               # Immutable index-only fixed_v2 and 60/20/20 holdout splits
+│   │   ├── cv.py                   # Repeated CV and leak-free inner/outer nested CV runners
+│   │   ├── stress.py               # Missing-block, covariate-slice, and Gaussian noise stress suite
+│   │   └── bootstrap.py            # Conditional within-fold paired OOF bootstrap confidence intervals
+│   └── tracking/                   # Structured experiment logging
+│       └── registry.py             # ExperimentTracker writing public summaries and private OOF/folds
+├── scripts/                        # Reproducible CLI entrypoints
+│   ├── audit_tables.py             # 9-table / 338-column / 97-MH inventory audit
+│   ├── build_notebook.py           # Programmatic generator for notebooks/Novartis.ipynb
+│   ├── run_experiment.py           # Single-model CV, block ablation, and stress runner
+│   └── run_nested_benchmark.py     # Full nested CV, bootstrap, dual-expert, and extra-seed suite
+├── notebooks/                      # Offline Kaggle inference artifacts
+│   └── Novartis.ipynb              # Self-contained offline CPU training and submission notebook
+├── experiments/                    # Tracked experiment metadata (private/ is gitignored)
+│   ├── cv_results.csv              # Summary table of cross-validation runs
+│   ├── leaderboard.csv             # Public/private leaderboard tracking log
+│   ├── registry.json               # Full structured experiment registry
+│   └── submission_history.csv      # Approval and submission audit trail
+└── tests/                          # 91 unit, determinism, and integration tests
 ```
 
 ## Quickstart
