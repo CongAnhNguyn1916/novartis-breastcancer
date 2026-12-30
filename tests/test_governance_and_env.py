@@ -136,3 +136,42 @@ def test_audit_tables_real_data():
     assert result["n_mh_columns"] == 97
     assert result["total_day_gt_99_violations"] == 0
     assert result["total_exact_duplicate_rows"] == 0
+
+
+def test_external_cohort_eligibility_and_mapping():
+    from src.data.external import (
+        check_external_cohort_eligibility,
+        validate_external_schema_mapping,
+    )
+
+    assert check_external_cohort_eligibility("novartis_zip")["eligible"] is True
+    for ext_id in ("who_air_quality", "nci_seer_census", "msk_chord", "genie_bpc_brca", "esme_mbc"):
+        res = check_external_cohort_eligibility(ext_id)
+        assert res["status"] == "blocked_external"
+        assert res["eligible"] is False
+
+    mapping_res = validate_external_schema_mapping(
+        [
+            {
+                "source": "ext",
+                "table": "t",
+                "source_field": "age",
+                "canonical_field": "AGEGROUP",
+                "unit_in": "years",
+                "unit_out": "bin",
+                "status": "verified",
+            },
+            {
+                "source": "ext",
+                "table": "t",
+                "source_field": "os",
+                "canonical_field": "PROGRESSDAY",
+                "unit_in": "days",
+                "unit_out": "days",
+                "status": "incompatible",
+            },
+        ]
+    )
+    assert mapping_res["is_valid"] is True
+    assert len(mapping_res["verified_mappings"]) == 1
+    assert len(mapping_res["rejected_mappings"]) == 1

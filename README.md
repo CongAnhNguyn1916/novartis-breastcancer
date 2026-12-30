@@ -1,49 +1,162 @@
 # Novartis Breast Cancer Survival Pipeline
 
-This repository implements the modular survival pipeline, feature engineering, model zoo, domain-shift stress suite, and data governance modules from `Novartis_Development_V2_V3.md` and `Novartis_KeHoach_ThuThap_LamSach.md`, keeping all existing `kaggle_manager` modules intact.
+A modular, offline-reproducible survival modeling pipeline for right-censored progression risk ranking after landmark day 99 (`PROGRESS`, `PROGRESSDAY`). It combines leakage-safe clinical feature engineering, multiple survival model families, domain-routed rank ensembling, proxy covariate-shift stress testing, and approval-gated Kaggle submission governance.
 
-## Structure
+## System Architecture
 
-- `configs/`: `competition.yaml`, `training.yaml`, `feature_schema.yaml`, and `source_manifest.csv` (external sources blocked until verified).
-- `kaggle_manager/`: quota checker, runtime checker, submission validator, candidate selector, and approval-gated submission manager.
-- `src/data/`:
-  - `paths.py`: portable path/hash utilities (`NOVARTIS_DATA_DIR` + relative defaults).
-  - `contracts.py`: ID, domain, target, merge, and `day <= 99` contracts.
-  - `clean.py`: non-destructive auxiliary cleaner flagging inverted dates without `abs()`.
-  - `environment.py`: linkage-gated, day-weighted environmental exposure join blocking future leakage.
-- `src/features/`:
-  - `schema.py`: schema-aware train-only preprocessing (keeps `__unknown__` and `__missing__` separate, collapses rare levels into `__other__`).
-  - `longitudinal.py`: shuffle-invariant sorted daily aggregations for `VS`, `ECOG`, `ECG` (categorical `QTINTERCAT` indicators), and `QS1`/`QS2`, separating clinical vs visit-process features.
-  - `prior_therapy.py`: shuffle-invariant categorical counts and valid-duration statistics for `PriorMED`, `PriorRAD`, `PriorSUR`.
-  - `history.py`: `MH*` hierarchy selector (`detailed`/`parent`/`both`), presence indicator, and rare binary fold-coverage audit.
-  - `pipeline.py`: legacy `build_feature_matrix` plus modular `build_v2_feature_matrix`.
-- `src/models/`:
-  - `baseline.py`: `RidgeSurvivalRiskModel` (legacy baseline).
-  - `cox_ridge.py`: `CoxRidgeModel` (Breslow partial likelihood with L2 regularization).
-  - `xgb_cox.py`: `XGBCoxModel` (uses `xgboost` when installed; otherwise offline `GradientBoostedCoxModel` fallback).
-  - `xgb_aft.py`: `XGBAFTModel` (uses `xgboost` when installed; otherwise offline `LogNormalAFTModel` fallback).
-  - `survival_forest.py`: `RandomSurvivalForestModel` (uses `sksurv` when installed; otherwise offline Nelson-Aalen survival forest fallback).
-- `src/validation/`: strict `harrell_c_index`, `domain_stratified_c_index`, `registry_only_c_index`, `splits.py` (`fixed_v2` and internal `60/20/20` holdout), `cv.py`, and `stress.py` (missing-block, selection-slice, and continuous measurement-noise stress tests).
-- `src/tracking/`: `ExperimentTracker` writing metadata to `experiments/registry.json`, summary rows to `experiments/cv_results.csv`, and private fold/OOF artifacts to `experiments/private/`.
-- `scripts/`: `run_experiment.py` and `audit_tables.py`.
-- `tests/`: unit and integration test suite.
+```mermaid
+flowchart TD
+    A["Clinical & Longitudinal Tables (train.csv + 8 Aux CSVs)"] --> B["Data Contracts & Cleaning (day <= 99, ID & Merge Invariants)"]
+    B --> C["Feature Pipeline (Schema Encoding, Sorted Longitudinal & Prior Therapy)"]
+    C --> D["Locked Stratified Splits (event x time quartiles)"]
+    D --> E["Survival Model Zoo (Cox L2, GB Cox, Log-Normal AFT, Nelson-Aalen RSF)"]
+    E --> F["Registry Expert (GB Cox + AFT + Cox L2)"]
+    E --> G["Robust Expert (RSF + Missing-Augmented Cox L2)"]
+    F --> H["Domain Router & Within-Domain Rank Normalization"]
+    G --> H
+    H --> I["Offline Notebook & Submission Governance (Quota, Runtime, Schema, Approval)"]
+```
 
-## Setup and Running
+## Use Cases
+
+```mermaid
+flowchart LR
+    eng["ML Engineer"]
+    rev["Reviewer"]
+    off["Offline Runtime"]
+
+    uc1["Audit Tables & Enforce Data Contracts"]
+    uc2["Run Controlled CV & Feature Ablations"]
+    uc3["Evaluate Stress Suites & Nested CV"]
+    uc4["Generate & Run Offline Inference Notebook"]
+    uc5["Select Candidates & Gate Submissions"]
+
+    eng --> uc1
+    eng --> uc2
+    eng --> uc3
+    eng --> uc4
+    off --> uc4
+    rev --> uc5
+    eng --> uc5
+```
+
+## Inference & Submission Gate Sequence
+
+```mermaid
+sequenceDiagram
+    participant R as DomainRouter
+    participant V as SubmissionValidator
+    participant T as RuntimeChecker
+    participant Q as QuotaChecker
+    participant M as SubmissionManager
+
+    R->>V: Predictions CSV (per-domain normalized risk)
+    V->>M: Schema, unique ID, completeness, finite checks
+    T->>M: Elapsed runtime check (7h target / 9h max)
+    Q->>M: Daily CLI quota status (unknown blocks auto-submit)
+    M->>M: Require explicit approval & approver before submit
+```
+
+## System Specification
+
+### Functional Specification
+
+| Capability | Module(s) | Description |
+|---|---|---|
+| Data Contracts & Cleaning | `src/data/contracts.py`, `src/data/clean.py`, `scripts/audit_tables.py` | Enforces unique patient keys, disjoint train/test IDs, `STUDYTYPE` domain validity, `day <= 99` landmark bound, many-to-one merge invariants, and non-destructive flagging of inverted date intervals (`end < start`). |
+| Clinical Feature Engineering | `src/features/schema.py`, `longitudinal.py`, `prior_therapy.py`, `history.py`, `pipeline.py` | Separates `__unknown__` and `__missing__` tokens on train fold only; builds shuffle-invariant sorted daily aggregations (`VS`, `ECOG`, `ECG`, `QS1`/`QS2`), categorical `QTINTERCAT` indicators, valid-duration prior therapy counts, and `MH*` hierarchy controls. |
+| Survival Model Zoo | `src/models/baseline.py`, `cox_ridge.py`, `xgb_cox.py`, `xgb_aft.py`, `survival_forest.py` | Implements legacy Ridge baseline, Breslow partial-likelihood Cox L2, gradient-boosted Cox (`xgboost` or offline sklearn fallback), right-censored Log-Normal AFT (`xgboost` or offline SciPy fallback), and Nelson-Aalen random survival forest (`sksurv` or offline fallback). |
+| Dual-Expert Domain Routing | `src/models/registry.py`, `trial.py`, `router.py`, `src/ensemble/blender.py` | Routes `STUDYTYPE=2` to `RegistryExpertModel` and `STUDYTYPE=1` to `RobustExpertModel` (with `mode="shared"` rollback); applies within-domain rank normalization so adding or perturbing one domain never alters the other. |
+| Nested CV & Uncertainty | `src/validation/metrics.py`, `splits.py`, `cv.py`, `stress.py`, `bootstrap.py`, `src/ensemble/optimize.py` | Strict pre-cast `harrell_c_index`, domain-stratified scoring, immutable index-only `fixed_v2` splits, internal `60/20/20` holdout, inner 3-fold simplex weight search, missing-block/slice/noise stress tests, and paired within-fold OOF bootstrap. |
+| External Data Gate | `configs/source_manifest.csv`, `src/data/external.py`, `src/data/environment.py` | Enforces `blocked_external` on unverified external cohorts until licensing and endpoint compatibility are confirmed; supports day-weighted environmental joins that reject future leakage. |
+| Submission Governance | `kaggle_manager/*` | Checks Kaggle CLI quota (`unknown` blocks auto-submit), monitors 7h/9h runtime budgets, validates CSV schema against `sample_submission.csv`, ranks candidates by CV/stability/stress, and gates execution on explicit approval (`auto_submit: false`). |
+
+### Technical & Operational Constraints
+
+| Constraint | Value / Guarantee |
+|---|---|
+| Landmark Cutoff | All feature and auxiliary `*DAY` columns verified `<= 99.0` (negative historical days and `.5` fractions preserved). |
+| Domain Isolation | `STUDYTYPE` excluded from `X`; ranking and blending execute independently within each domain. |
+| Determinism | Splits store 0-based integer indices with SHA-256 dataset hashing (`experiments/private/splits/fixed_v2.json`). |
+| Privacy Boundary | Raw CSVs, patient IDs, table audits, split files, and OOF arrays are gitignored under `experiments/private/`. |
+| Runtime Budget | Offline CPU-only execution (`OMP_NUM_THREADS=2`); 7h internal target, 9h competition limit. |
+| Portability & Testing | Data path resolved via `NOVARTIS_DATA_DIR` with relative fallback; 91 automated tests pass with zero warnings (integration tests skip cleanly when data is absent). |
+
+## Repository Layout
+
+```text
+novartis/
+  configs/
+    competition.yaml
+    training.yaml
+    feature_schema.yaml
+    source_manifest.csv
+  kaggle_manager/
+    candidate_selector.py
+    quota_checker.py
+    runtime_checker.py
+    submission_manager.py
+    submission_validator.py
+  src/
+    data/
+      clean.py
+      contracts.py
+      environment.py
+      external.py
+      paths.py
+    ensemble/
+      blender.py
+      optimize.py
+    features/
+      history.py
+      longitudinal.py
+      pipeline.py
+      prior_therapy.py
+      schema.py
+    models/
+      baseline.py
+      cox_ridge.py
+      registry.py
+      router.py
+      survival_forest.py
+      trial.py
+      xgb_aft.py
+      xgb_cox.py
+    tracking/
+      registry.py
+    validation/
+      bootstrap.py
+      cv.py
+      metrics.py
+      splits.py
+      stress.py
+  scripts/
+    audit_tables.py
+    build_notebook.py
+    run_experiment.py
+    run_nested_benchmark.py
+  notebooks/
+    Novartis.ipynb
+  experiments/
+    cv_results.csv
+    leaderboard.csv
+    registry.json
+    submission_history.csv
+  tests/
+```
+
+## Quickstart
 
 ```bash
 export NOVARTIS_DATA_DIR=/path/to/novartis-breastcancer
+
 PYTHONPATH=. pytest -v tests
-```
-
-Synthetic unit tests run without competition data; integration tests skip cleanly when data files are absent.
-
-Reproduce the 9-table / 338-column inventory audit:
-
-```bash
 python scripts/audit_tables.py
+python scripts/build_notebook.py
+python scripts/run_nested_benchmark.py
 ```
 
-Run an experiment with stress testing on the locked `fixed_v2` splits:
+Run a single experiment with proxy stress evaluation on the locked `fixed_v2` splits:
 
 ```bash
 python scripts/run_experiment.py \
@@ -57,24 +170,24 @@ python scripts/run_experiment.py \
   --threads 2
 ```
 
-## Locked Benchmark (`fixed_v2`, 5 folds x seeds 17, 43, 71)
+## Benchmark Results
 
-Stratification: `event_x_4_time_bins`. Metric: `harrell_c_index_breslow_v1`. `STUDYTYPE` is excluded from `X`. Because labeled Trial (`STUDYTYPE=1`) data is unavailable, `c_trial` and `official_score` are `null`. Note: CV and proxy stress metrics do not establish clinical significance or `c_trial` performance.
+Evaluated on `fixed_v2` (`event_x_4_time_bins`, 5 folds x seeds `17, 43, 71`) using `harrell_c_index_breslow_v1` with `STUDYTYPE` excluded from `X`. Because `train.csv` contains only `STUDYTYPE=2`, `c_trial` and `official_score` are `null`.
 
 ### Baseline vs Breslow Cox L2
 
-| run_id | model | alpha/l2 | feature_set | n_features | c_registry | std (ddof=0) | c_trial | official_score | runtime_sec |
-|---|---|---:|---|---:|---:|---:|---|---|---:|
-| `V2-H03-ridge-main` | `ridge_baseline` | 10.0 | `main` | 291 | 0.582763 | 0.030106 | null | null | 1.3154 |
-| `V2-H03-ridge-aux` | `ridge_baseline` | 10.0 | `main_plus_aux` | 439 | 0.581994 | 0.024052 | null | null | 1.7567 |
-| `V2-H10-cox-l2-0p1` | `cox_l2` | 0.1 | `main` | 291 | 0.591599 | 0.038780 | null | null | 1.8313 |
-| `V2-H10-cox-l2-1p0` | `cox_l2` | 1.0 | `main` | 291 | 0.589482 | 0.039905 | null | null | 1.4343 |
-| `V2-H10-cox-l2-10p0` | `cox_l2` | 10.0 | `main` | 291 | 0.580967 | 0.034815 | null | null | 0.9994 |
-| `V2-H10-cox-l2-100p0` | `cox_l2` | 100.0 | `main` | 291 | 0.576049 | 0.031784 | null | null | 1.0275 |
+| run_id | model | alpha/l2 | feature_set | n_features | c_registry | std (ddof=0) | runtime_sec |
+|---|---|---:|---|---:|---:|---:|---:|
+| `V2-H03-ridge-main` | `ridge_baseline` | 10.0 | `main` | 291 | 0.582763 | 0.030106 | 1.3154 |
+| `V2-H03-ridge-aux` | `ridge_baseline` | 10.0 | `main_plus_aux` | 439 | 0.581994 | 0.024052 | 1.7567 |
+| `V2-H10-cox-l2-0p1` | `cox_l2` | 0.1 | `main` | 291 | 0.591599 | 0.038780 | 1.8313 |
+| `V2-H10-cox-l2-1p0` | `cox_l2` | 1.0 | `main` | 291 | 0.589482 | 0.039905 | 1.4343 |
+| `V2-H10-cox-l2-10p0` | `cox_l2` | 10.0 | `main` | 291 | 0.580967 | 0.034815 | 0.9994 |
+| `V2-H10-cox-l2-100p0` | `cox_l2` | 100.0 | `main` | 291 | 0.576049 | 0.031784 | 1.0275 |
 
-### Feature Block Ablation (`cox_l2`, schema-aware preprocessor)
+### Feature Block Ablation (`cox_l2`, Schema-Aware Preprocessor)
 
-Paired fold deltas computed against `V2-H06-cox-main-schema` across the 15 locked folds (`5 folds x 3 seeds`).
+Paired fold deltas computed against `V2-H06-cox-main-schema` across 15 folds.
 
 | run_id | l2 | feature_set | n_features | c_registry | std | delta vs H06 | wins |
 |---|---:|---|---:|---:|---:|---:|---:|
@@ -95,9 +208,9 @@ Paired fold deltas computed against `V2-H06-cox-main-schema` across the 15 locke
 | `V2-S02-cox-selected-no-ae` | 0.1 | `main,ecog,prior-ae` | 252 | 0.619078 | 0.040531 | +0.021286 | 14/15 |
 | `V2-S02-cox-selected-no-ae-0p5` | 0.5 | `main,ecog,prior-ae` | 252 | 0.626222 | 0.041532 | +0.028429 | 15/15 |
 
-### Model Zoo & Domain-Shift Stress Profile (`main,ecog,prior-ae`, 252 features)
+### Model Zoo & Covariate-Shift Stress (`main,ecog,prior-ae`, 252 features)
 
-Stress metrics computed on seed 17 (5 folds): missing-block masking (`ecog`, `prior`), 20% random drop, and continuous noise (`sigma = 0.15, 0.30`). Because `xgboost` and `sksurv` are not installed in this environment, offline CPU fallback backends are recorded explicitly.
+Stress evaluated on seed 17 (5 folds): missing-block masking (`ecog`, `prior`), 20% random drop, and continuous Gaussian noise (`sigma = 0.15, 0.30`). Offline CPU fallback backends are recorded explicitly where optional libraries (`xgboost`, `sksurv`) are absent.
 
 | run_id | model | backend | c_registry | std | stress_mean_c | worst_drop | runtime_sec |
 |---|---|---|---:|---:|---:|---:|---:|
@@ -107,8 +220,32 @@ Stress metrics computed on seed 17 (5 folds): missing-block masking (`ecog`, `pr
 | `V2-H12-aft-selected-0p5` | `xgb_aft` | `scipy_lognormal_aft_fallback` | 0.625418 | 0.039600 | 0.615538 | 0.030262 | 8.0319 |
 | `V2-H13-rsf-selected` | `rsf` | `nelson_aalen_forest_fallback` | 0.623536 | **0.026644** | 0.619702 | **0.023184** | 27.9661 |
 
-## Privacy and Reproducibility
+### Nested CV & Paired OOF Bootstrap (`fixed_v2`)
 
-- Raw competition CSVs, patient IDs, split files, table audit CSVs, and OOF arrays are excluded from Git via `.gitignore` (`experiments/private/`).
-- Split artifacts store only 0-based row indices and `dataset_hash`.
-- Next planned modules: Dual Experts & Domain Router (`H15`–`H16`), Nested CV / Blend Optimizer / Bootstrap uncertainty (`H18`–`H19`), offline submission notebook builder (`H20`), and upgraded `candidate_selector` (`H21`).
+| model / blend | c_registry_mean | std (ddof=0) |
+|---|---:|---:|
+| `gbcox` (single) | 0.635115 | 0.032380 |
+| `aft` (single) | 0.627268 | 0.038791 |
+| `rsf` (single, 60 trees) | 0.623404 | 0.026021 |
+| `equal_blend` (`gbcox + aft + rsf`) | **0.637193** | 0.033595 |
+| `nested_opt_blend` (inner 3-fold simplex) | 0.635233 | 0.035280 |
+
+Conditional within-fold paired OOF bootstrap (250 resamples):
+- `equal_blend` vs `gbcox`: `mean_diff = +0.001932`, 95% CI `[-0.003015, +0.006592]`, `P(diff > 0) = 0.748`.
+- `nested_opt_blend` vs `gbcox`: `mean_diff = +0.000022`, 95% CI `[-0.004816, +0.004426]`, `P(diff > 0) = 0.500`.
+
+### Dual-Expert Stress & Held-Out Seeds (`101, 211, 307`)
+
+| expert / blend | composition | stress base (s17) | stress mean | worst_drop | seeds 101/211/307 | std |
+|---|---|---:|---:|---:|---:|---:|
+| `RegistryExpertModel` | `0.5 gbcox + 0.3 aft + 0.2 cox_l2` | **0.641675** | **0.630633** | 0.031563 | **0.641004** | **0.023139** |
+| `equal_blend` | `gbcox + aft + rsf` | — | — | — | 0.638148 | 0.024468 |
+| `gbcox` | single | — | — | — | 0.636166 | 0.025643 |
+| `RobustExpertModel` | `0.6 rsf + 0.4 cox_l2` (15% missing aug) | 0.636531 | 0.628139 | **0.025089** | 0.634443 | 0.023256 |
+| `aft` | single | — | — | — | 0.627410 | 0.020878 |
+| `cox_l2` | single | — | — | — | 0.626191 | 0.021328 |
+| `rsf` | single | — | — | — | 0.623779 | 0.027099 |
+
+## External Data Governance
+
+Candidate external datasets listed in `configs/source_manifest.csv` (`who_air_quality`, `nci_seer_census`, `msk_chord`, `genie_bpc_brca`, `esme_mbc`) are blocked as `blocked_external` by `src/data/external.py` until permissions, licensing, and endpoint definitions are verified.

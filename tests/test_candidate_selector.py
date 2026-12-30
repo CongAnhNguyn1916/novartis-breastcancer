@@ -81,3 +81,38 @@ def test_filters_out_runtime_exceeded_and_nan():
     selected = select_candidates(candidates, max_candidates=3, max_runtime_hours=9.0)
     assert len(selected) == 1
     assert selected[0].candidate.experiment_id == "valid"
+
+
+def test_verified_runtime_and_stress_metadata():
+    unverified = Candidate(
+        experiment_id="unver",
+        model_name="m1",
+        cv_mean=0.635,
+        cv_std=0.02,
+        runtime_hours=None,
+        verified_runtime=False,
+        trial_eval=None,
+        stress_profile={"worst_drop": 0.03},
+    )
+    verified_robust = Candidate(
+        experiment_id="ver_rob",
+        model_name="rsf",
+        cv_mean=0.625,
+        cv_std=0.015,
+        runtime_hours=0.2,
+        verified_runtime=True,
+        trial_eval=None,
+        stress_profile={"worst_drop": 0.02},
+    )
+    sel_all = select_candidates([unverified, verified_robust], max_candidates=2)
+    status_by_id = {s.candidate.experiment_id: s.verification_status for s in sel_all}
+    assert status_by_id["unver"] == "needs_verification"
+    assert status_by_id["ver_rob"] == "verified"
+    assert sel_all[0].candidate.trial_eval is None
+
+    sel_only_ver = select_candidates(
+        [unverified, verified_robust],
+        max_candidates=2,
+        require_verified_runtime=True,
+    )
+    assert [s.candidate.experiment_id for s in sel_only_ver] == ["ver_rob"]

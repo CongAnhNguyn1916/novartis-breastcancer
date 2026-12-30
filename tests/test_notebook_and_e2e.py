@@ -1,0 +1,144 @@
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from kaggle_manager.submission_validator import validate_submission
+from scripts.build_notebook import build_notebook
+from src.data.paths import has_competition_data, resolve_data_dir
+
+
+def _exec_notebook_code(nb_path: Path, env_vars: dict) -> None:
+    import os
+
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    saved = {k: os.environ.get(k) for k in env_vars}
+    os.environ.update({k: str(v) for k, v in env_vars.items()})
+    namespace = {}
+    try:
+        for cell in nb["cells"]:
+            if cell["cell_type"] == "code":
+                source = "".join(cell["source"])
+                exec(compile(source, f"{nb_path.name}", "exec"), namespace)
+    finally:
+        for k, prev in saved.items():
+            if prev is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = prev
+
+
+def _write_synthetic_dataset(root: Path, n_train: int = 80, n_test: int = 1000) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(17)
+    train_ids = [f"TR_{i:04d}" for i in range(n_train)]
+    test_ids = [f"SYN_{i:04d}" for i in range(n_test)]
+
+    train_df = pd.DataFrame(
+        {
+            "USUBJID": train_ids,
+            "STUDYTYPE": 2,
+            "ETHNIC": rng.choice([1, 2, 97], size=n_train),
+            "AGEGROUP": rng.choice([1, 2, 3, 4], size=n_train),
+            "HISTGRAD": rng.choice([1, 2, 3, 99], size=n_train),
+            "PROGRESS": rng.integers(0, 2, size=n_train),
+            "PROGRESSDAY": rng.uniform(110.0, 800.0, size=n_train),
+        }
+    )
+    test_df = pd.DataFrame(
+        {
+            "USUBJID": test_ids,
+            "STUDYTYPE": rng.choice([1, 2], size=n_test),
+            "ETHNIC": rng.choice([1, 2, 97, 98], size=n_test),
+            "AGEGROUP": rng.choice([1, 2, 3, 4], size=n_test),
+            "HISTGRAD": rng.choice([1, 2, 3, 99], size=n_test),
+        }
+    )
+    test_df = test_df.sample(frac=1.0, random_state=43).reset_index(drop=True)
+
+    train_df.to_csv(root / "train.csv", index=False)
+    test_df.to_csv(root / "test.csv", index=False)
+    pd.DataFrame({"USUBJID": test_ids, "prediction": 0.0}).to_csv(
+        root / "sample_submission.csv", index=False
+    )
+
+    for split_name, ids in (("train", train_ids), ("test", test_ids)):
+        aux_dir = root / split_name
+        aux_dir.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(
+            {"USUBJID": ids[: max(1, len(ids) // 2)], "ECOGDAY": 10.0, "ECOG": rng.choice([0, 1, 2], size=max(1, len(ids) // 2))}
+        ).to_csv(aux_dir / "ECOG.csv", index=False)
+        pd.DataFrame(
+            {"USUBJID": ids[: max(1, len(ids) // 2)], "PTMEDNAM": 1, "PTMEDSTARTDAY": -300.0, "PTMEDENDDAY": -200.0, "PTMEDSET": 1.0, "PTMEDBRESP": 2.0, "PTMEDREAS": 1.0}
+        ).to_csv(aux_dir / "PriorMED.csv", index=False)
+        pd.DataFrame(
+            columns=["USUBJID", "RADIOSTARTDAY", "RADIOENDDAY", "RADIOSET", "RADIOLOC"]
+        ).to_csv(aux_dir / "PriorRAD.csv", index=False)
+        pd.DataFrame(
+            columns=["USUBJID", "SURGERYDAY", "SURGERYRESIDIS"]
+        ).to_csv(aux_dir / "PriorSUR.csv", index=False)
+        pd.DataFrame(
+            columns=["USUBJID", "ECGDAY", "QTCFTIME", "QTINTERV", "QTINTERCAT", "QRSINTERV", "PRINTERV", "RRINTERV", "EGHEARTRAT"]
+        ).to_csv(aux_dir / "ECG.csv", index=False)
+        pd.DataFrame(columns=["USUBJID", "QSDAY", "SCORE1", "SCORE2", "SCORE3"]).to_csv(
+            aux_dir / "QS1.csv", index=False
+        )
+        pd.DataFrame(columns=["USUBJID", "QSDAY", "SCORE4", "SCORE5"]).to_csv(
+            aux_dir / "QS2.csv", index=False
+        )
+        pd.DataFrame(
+            columns=["USUBJID", "VSTESTDAY", "HRTRATE", "DIABP", "SYSBP", "WEIGHT", "HEIGHT"]
+        ).to_csv(aux_dir / "VS.csv", index=False)
+
+
+def test_notebook_determinism_on_1000_synthetic_test_patients(tmp_path):
+    data_root = tmp_path / "syn_data"
+    _write_synthetic_dataset(data_root, n_train=80, n_test=1000)
+
+    nb_path = tmp_path / "Novartis.ipynb"
+    build_notebook(nb_path)
+    sub1 = tmp_path / "sub_run1.csv"
+    sub2 = tmp_path / "sub_run2.csv"
+
+    project_root = Path(__file__).resolve().parents[1]
+    for out_path in (sub1, sub2):
+        _exec_notebook_code(
+            nb_path,
+            {
+                "NOVARTIS_PROJECT_ROOT": project_root,
+                "NOVARTIS_DATA_DIR": data_root,
+                "NOVARTIS_SUBMISSION_PATH": out_path,
+                "NOVARTIS_ROUTER_MODE": "routed",
+            },
+        )
+
+    df1 = pd.read_csv(sub1)
+    df2 = pd.read_csv(sub2)
+    pd.testing.assert_frame_equal(df1, df2)
+    val = validate_submission(sub1, data_root / "sample_submission.csv")
+    assert val.is_valid is True
+    assert val.row_count == 1000
+
+
+def test_notebook_real_data_integration(tmp_path):
+    data_dir = resolve_data_dir()
+    if not has_competition_data(data_dir):
+        pytest.skip("competition data not available")
+    project_root = Path(__file__).resolve().parents[1]
+    nb_path = project_root / "notebooks" / "Novartis.ipynb"
+    if not nb_path.is_file():
+        build_notebook(nb_path)
+    out_path = tmp_path / "real_nb_submission.csv"
+    _exec_notebook_code(
+        nb_path,
+        {
+            "NOVARTIS_PROJECT_ROOT": project_root,
+            "NOVARTIS_DATA_DIR": data_dir,
+            "NOVARTIS_SUBMISSION_PATH": out_path,
+            "NOVARTIS_ROUTER_MODE": "routed",
+        },
+    )
+    val = validate_submission(out_path, data_dir / "sample_submission.csv")
+    assert val.is_valid is True

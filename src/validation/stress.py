@@ -63,7 +63,7 @@ def evaluate_missing_block_stress(
         clean_scores.append(clean_c)
 
         for blk, cols in maskable_blocks.items():
-            X_masked = X_val_clean.astype(np.float64, copy=True)
+            X_masked = X_val_clean.astype(np.float64).copy()
             X_masked.loc[:, cols] = np.nan
             preds = np.asarray(model.predict(X_masked), dtype=np.float64)
             c_val, _, _ = harrell_c_index_with_counts(y_time[val_idx], y_event[val_idx], preds)
@@ -212,7 +212,7 @@ def evaluate_measurement_noise_stress(
         std_vec = np.asarray(cont_stds, dtype=np.float64)
         for lvl in noise_levels:
             key = f"noise_sigma_{lvl:.2f}"
-            X_noisy = X_val.astype(np.float64, copy=True)
+            X_noisy = X_val.astype(np.float64).copy()
             if cont_cols:
                 noise = rng.normal(
                     loc=0.0,

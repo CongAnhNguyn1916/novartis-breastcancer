@@ -162,3 +162,129 @@ def domain_shift_stress_test(
         "mean_c_index": float(np.mean(valid_scores)) if valid_scores else None,
         "note": "stress test only; not a direct metric on unlabeled target domains",
     }
+
+
+def nested_cv_evaluate(
+    df: pd.DataFrame,
+    model_factories: Dict[str, Callable[[], Any]],
+    feature_cols: Sequence[str],
+    split_artifact: Dict[str, Any],
+    event_col: str = "PROGRESS",
+    time_col: str = "PROGRESSDAY",
+    inner_n_folds: int = 3,
+    weight_step: float = 0.1,
+    inner_model_factories: Optional[Dict[str, Callable[[], Any]]] = None,
+) -> Dict[str, Any]:
+    from sklearn.model_selection import StratifiedKFold
+    from src.ensemble.blender import rank_average
+    from src.ensemble.optimize import optimize_rank_blend_weights
+    from .splits import build_stratification_labels
+
+    verify_splits(split_artifact, len(df))
+    y_event = df[event_col].to_numpy(dtype=np.int64)
+    y_time = df[time_col].to_numpy(dtype=np.float64)
+    X = df.loc[:, list(feature_cols)]
+
+    model_names = list(model_factories.keys())
+    if not model_names:
+        raise ValueError("model_factories must not be empty")
+
+    all_keys = model_names + ["equal_blend", "nested_opt_blend"]
+    scores_by_key: Dict[str, List[float]] = {k: [] for k in all_keys}
+    oof_by_key: Dict[str, Dict[int, np.ndarray]] = {
+        k: {int(s): np.full(len(df), np.nan, dtype=np.float64) for s in split_artifact["seeds"]}
+        for k in all_keys
+    }
+    chosen_weights_log: List[Dict[str, Any]] = []
+
+    for seed in split_artifact["seeds"]:
+        seed_int = int(seed)
+        for fold_entry in split_artifact["folds"][str(seed_int)]:
+            fold_idx = int(fold_entry["fold"])
+            train_idx = np.asarray(fold_entry["train_indices"], dtype=int)
+            val_idx = np.asarray(fold_entry["val_indices"], dtype=int)
+
+            inner_labels, _ = build_stratification_labels(
+                y_time[train_idx],
+                y_event[train_idx],
+                n_folds=inner_n_folds,
+                max_time_bins=3,
+            )
+            skf_inner = StratifiedKFold(
+                n_splits=inner_n_folds,
+                shuffle=True,
+                random_state=seed_int * 100 + fold_idx,
+            )
+
+            inner_oofs: Dict[str, np.ndarray] = {
+                name: np.full(len(train_idx), np.nan, dtype=np.float64)
+                for name in model_names
+            }
+            inner_factories = inner_model_factories if inner_model_factories is not None else model_factories
+            for in_tr_rel, in_va_rel in skf_inner.split(train_idx, inner_labels):
+                in_tr = train_idx[in_tr_rel]
+                in_va = train_idx[in_va_rel]
+                for name in model_names:
+                    m_in = inner_factories[name]()
+                    m_in.fit(X.iloc[in_tr], y_time[in_tr], y_event[in_tr])
+                    inner_oofs[name][in_va_rel] = np.asarray(
+                        m_in.predict(X.iloc[in_va]), dtype=np.float64
+                    )
+
+            opt_res = optimize_rank_blend_weights(
+                oof_list=[inner_oofs[name] for name in model_names],
+                event_times=y_time[train_idx],
+                event_observed=y_event[train_idx],
+                step=weight_step,
+            )
+            best_w = opt_res["best_weights"]
+            chosen_weights_log.append(
+                {
+                    "seed": seed_int,
+                    "fold": fold_idx,
+                    "weights": {name: float(w) for name, w in zip(model_names, best_w)},
+                    "inner_best_c": opt_res["best_c"],
+                    "inner_equal_c": opt_res["equal_c"],
+                }
+            )
+
+            outer_preds: List[np.ndarray] = []
+            for name in model_names:
+                m_out = model_factories[name]()
+                m_out.fit(X.iloc[train_idx], y_time[train_idx], y_event[train_idx])
+                p_val = np.asarray(m_out.predict(X.iloc[val_idx]), dtype=np.float64)
+                outer_preds.append(p_val)
+                c_val = harrell_c_index(y_time[val_idx], y_event[val_idx], p_val)
+                scores_by_key[name].append(c_val)
+                oof_by_key[name][seed_int][val_idx] = p_val
+
+            eq_pred = rank_average(outer_preds)
+            opt_pred = rank_average(outer_preds, weights=best_w)
+            scores_by_key["equal_blend"].append(
+                harrell_c_index(y_time[val_idx], y_event[val_idx], eq_pred)
+            )
+            scores_by_key["nested_opt_blend"].append(
+                harrell_c_index(y_time[val_idx], y_event[val_idx], opt_pred)
+            )
+            oof_by_key["equal_blend"][seed_int][val_idx] = eq_pred
+            oof_by_key["nested_opt_blend"][seed_int][val_idx] = opt_pred
+
+    summary: Dict[str, Dict[str, float]] = {}
+    for key in all_keys:
+        vals = scores_by_key[key]
+        summary[key] = {
+            "c_registry_mean": float(np.mean(vals)),
+            "c_registry_std": float(np.std(vals, ddof=0)),
+        }
+
+    return {
+        "metric_id": METRIC_ID,
+        "split_id": split_artifact.get("split_id", "fixed_v2"),
+        "model_names": model_names,
+        "summary": summary,
+        "fold_scores": scores_by_key,
+        "oof_by_seed": oof_by_key,
+        "chosen_weights": chosen_weights_log,
+        "c_trial": None,
+        "official_score": None,
+    }
