@@ -9,9 +9,9 @@ flowchart TD
     A["Clinical and Longitudinal Tables (train.csv + 8 Aux CSVs)"] --> B["Data Contracts and Cleaning (Day 99 Cutoff, ID and Merge Invariants)"]
     B --> C["Feature Pipeline (Schema Encoding, Sorted Longitudinal and Prior Therapy)"]
     C --> D["Locked Stratified Splits (event x time quartiles)"]
-    D --> E["Survival Model Zoo (Cox L2, GB Cox, Log-Normal AFT, Nelson-Aalen RSF)"]
-    E --> F["Registry Expert (GB Cox + AFT + Cox L2)"]
-    E --> G["Robust Expert (RSF + Missing-Augmented Cox L2)"]
+    D --> E["V5 Survival Model Zoo (Smooth C-Index, XGB Cox, LGBM Cox, CatBoost Cox, Log-Normal AFT, Cox L2, RSF)"]
+    E --> F["V5 Registry Expert (Multi-View Full + Compact + Plus Oncology + Smooth C-Index)"]
+    E --> G["V5 Trial Expert (Domain-Invariant Views + Transductive Covariate-Shift Weighting)"]
     F --> H["Domain Router and Within-Domain Rank Normalization"]
     G --> H
     H --> I["Offline Notebook and Submission Governance (Quota, Runtime, Schema, Approval)"]
@@ -64,9 +64,9 @@ sequenceDiagram
 | Capability | Module(s) | Description |
 |---|---|---|
 | Data Contracts & Cleaning | `src/data/contracts.py`, `src/data/clean.py`, `scripts/audit_tables.py` | Enforces unique patient keys, disjoint train/test IDs, `STUDYTYPE` domain validity, `day <= 99` landmark bound, many-to-one merge invariants, and non-destructive flagging of inverted date intervals (`end < start`). |
-| Clinical Feature Engineering | `src/features/schema.py`, `longitudinal.py`, `prior_therapy.py`, `history.py`, `pipeline.py` | Separates `__unknown__` and `__missing__` tokens on train fold only; builds shuffle-invariant sorted daily aggregations (`VS`, `ECOG`, `ECG`, `QS1`/`QS2`), categorical `QTINTERCAT` indicators, valid-duration prior therapy counts, and `MH*` hierarchy controls. |
-| Survival Model Zoo | `src/models/baseline.py`, `cox_ridge.py`, `xgb_cox.py`, `xgb_aft.py`, `survival_forest.py` | Implements legacy Ridge baseline, Breslow partial-likelihood Cox L2, gradient-boosted Cox (`xgboost` or offline sklearn fallback), right-censored Log-Normal AFT (`xgboost` or offline SciPy fallback), and Nelson-Aalen random survival forest (`sksurv` or offline fallback). |
-| Dual-Expert Domain Routing | `src/models/registry.py`, `trial.py`, `router.py`, `src/ensemble/blender.py` | Routes `STUDYTYPE=2` to `RegistryExpertModel` and `STUDYTYPE=1` to `RobustExpertModel` (with `mode="shared"` rollback); applies within-domain rank normalization so adding or perturbing one domain never alters the other. |
+| Clinical Feature Engineering | `src/features/schema.py`, `longitudinal.py`, `prior_therapy.py`, `history.py`, `clinical_views.py`, `pipeline.py` | Separates `__unknown__` and `__missing__` tokens on train fold only; builds shuffle-invariant sorted daily aggregations (`VS`, `ECOG`, `ECG`, `QS1`/`QS2`), valid-duration prior therapy counts, `MH*` hierarchy controls, and V5 multi-view oncology panels (`v1_full`, `compact`, domain-invariant `plus_oncology`). |
+| Survival Model Zoo | `src/models/baseline.py`, `cox_ridge.py`, `smooth_cindex.py`, `xgb_cox.py`, `lgbm_cox.py`, `catboost_cox.py`, `xgb_aft.py`, `survival_forest.py` | Implements legacy Ridge baseline, Breslow Cox L2, direct smooth pairwise logistic Harrell C-index L2, gradient-boosted Cox (`xgboost`, `lightgbm`, `catboost`, or offline fallbacks), right-censored Log-Normal AFT (`xgboost` or SciPy fallback), and Nelson-Aalen random survival forest (`sksurv` or offline fallback). |
+| Dual-Expert & Domain Alignment | `src/models/v5_experts.py`, `domain_shift.py`, `registry.py`, `trial.py`, `router.py`, `src/ensemble/blender.py` | Routes `STUDYTYPE=2` to `V5RegistryExpertModel` and `STUDYTYPE=1` to `V5TrialExpertModel` (with transductive missing-collapse screening and OOF covariate-shift importance weighting on hidden trial features); applies strict within-domain rank normalization. |
 | Nested CV & Uncertainty | `src/validation/metrics.py`, `splits.py`, `cv.py`, `stress.py`, `bootstrap.py`, `src/ensemble/optimize.py` | Strict pre-cast `harrell_c_index`, domain-stratified scoring, immutable index-only `fixed_v2` splits, internal `60/20/20` holdout, inner 3-fold simplex weight search, missing-block/slice/noise stress tests, and paired within-fold OOF bootstrap. |
 | External Data Gate | `configs/source_manifest.csv`, `src/data/external.py`, `src/data/environment.py` | Enforces `blocked_external` on unverified external cohorts until licensing and endpoint compatibility are confirmed; supports day-weighted environmental joins that reject future leakage. |
 | Submission Governance | `kaggle_manager/*` | Checks Kaggle CLI quota (`unknown` blocks auto-submit), monitors 7h/9h runtime budgets, validates CSV schema against `sample_submission.csv`, ranks candidates by CV/stability/stress, and gates execution on explicit approval (`auto_submit: false`). |
@@ -80,7 +80,7 @@ sequenceDiagram
 | Determinism | Splits store 0-based integer indices with SHA-256 dataset hashing (`experiments/private/splits/fixed_v2.json`). |
 | Privacy Boundary | Raw CSVs, patient IDs, table audits, split files, and OOF arrays are gitignored under `experiments/private/`. |
 | Runtime Budget | Offline CPU-only execution (`OMP_NUM_THREADS=2`); 7h internal target, 9h competition limit. |
-| Portability & Testing | Data path resolved via `NOVARTIS_DATA_DIR` with relative fallback; 96 automated tests pass with zero warnings (integration tests skip cleanly when data is absent). |
+| Portability & Testing | Data path resolved via `NOVARTIS_DATA_DIR` with relative fallback; 102 automated tests pass with zero warnings (integration tests skip cleanly when data is absent). |
 
 ## Repository Layout
 
@@ -99,12 +99,14 @@ novartis/
 │   └── submission_validator.py     # Schema, ID uniqueness/completeness, and finite value checks
 ├── src/                            # Core survival modeling, feature, and validation library
 │   ├── data/                       # Data contracts, non-destructive cleaning, and governance
+│   │   ├── cbioportal.py           # Open cBioPortal REST clinical fetcher and multi-cohort harmonizer
 │   │   ├── clean.py                # Standardized auxiliary cleaner and inverted-date flagging
 │   │   ├── contracts.py            # Day <= 99 landmark, key, domain, and merge validators
 │   │   ├── environment.py          # Day-weighted environmental linkage with future-leakage block
 │   │   ├── external.py             # External cohort eligibility gate and schema mapping checks
 │   │   └── paths.py                # Portable NOVARTIS_DATA_DIR resolver and SHA-256 dataset hash
 │   ├── features/                   # Leakage-safe clinical and longitudinal feature extractors
+│   │   ├── clinical_views.py       # V5 multi-view oncology panels (full, compact, domain-invariant plus)
 │   │   ├── history.py              # Medical history hierarchy selector and rare-code fold audit
 │   │   ├── interactions.py         # Clinical interaction terms across history, ECOG, prior therapy, and exposure
 │   │   ├── longitudinal.py         # Shuffle-invariant sorted daily aggregations (VS, ECOG, ECG, QS)
@@ -113,12 +115,18 @@ novartis/
 │   │   └── schema.py               # Train-fold categorical encoder (__unknown__, __missing__, __other__)
 │   ├── models/                     # Survival estimators, dual experts, and domain routing
 │   │   ├── baseline.py             # Legacy Ridge survival proxy baseline
+│   │   ├── catboost_cox.py         # CatBoost Cox wrapper with smooth C-index offline fallback
 │   │   ├── cox_ridge.py            # Exact Breslow partial-likelihood Cox L2 (L-BFGS-B)
+│   │   ├── domain_shift.py         # Transductive STUDYTYPE=1 shift screening and OOF importance weights
+│   │   ├── external_transfer.py    # Out-of-domain ExternalPrognosticPrior meta-feature transfer
+│   │   ├── lgbm_cox.py             # LightGBM custom Breslow Cox booster with subsampled tree fallback
+│   │   ├── smooth_cindex.py        # Direct smooth pairwise logistic Harrell C-index L2 optimizer
 │   │   ├── xgb_cox.py              # Gradient-boosted Cox trees (xgboost or offline fallback)
 │   │   ├── xgb_aft.py              # Right-censored Log-Normal AFT (xgboost or SciPy fallback)
 │   │   ├── survival_forest.py      # Nelson-Aalen random survival forest (sksurv or offline fallback)
-│   │   ├── registry.py             # RegistryExpertModel (GB Cox + Log-Normal AFT + Cox L2)
-│   │   ├── trial.py                # RobustExpertModel (RSF + missingness-augmented Cox L2)
+│   │   ├── registry.py             # V3 RegistryExpertModel (GB Cox + Log-Normal AFT + Cox L2)
+│   │   ├── trial.py                # V3 RobustExpertModel (RSF + missingness-augmented Cox L2)
+│   │   ├── v5_experts.py           # V5RegistryExpertModel and transductive V5TrialExpertModel
 │   │   └── router.py               # Per-domain inference router with shared-model rollback
 │   ├── ensemble/                   # Rank blending and simplex weight optimization
 │   │   ├── blender.py              # Global and strictly within-domain percentile rank blenders
@@ -133,18 +141,22 @@ novartis/
 │       └── registry.py             # ExperimentTracker writing public summaries and private OOF/folds
 ├── scripts/                        # Reproducible CLI entrypoints
 │   ├── audit_tables.py             # 9-table / 338-column / 97-MH inventory audit
+│   ├── build_collection_notebook.py # Generator for notebooks/01_Kaggle_Data_Collection.ipynb
 │   ├── build_notebook.py           # Programmatic generator for notebooks/Novartis.ipynb
+│   ├── collect_kaggle_external_data.py # Builds ready-to-upload Kaggle Dataset ZIP (10,135 BRCA patients)
 │   ├── run_a0_a4_experiments.py    # 60/20/20 holdout A0-A4, external cohort, and WHO E0-E3 benchmark runner
 │   ├── run_experiment.py           # Single-model CV, block ablation, and stress runner
-│   └── run_nested_benchmark.py     # Full nested CV, bootstrap, dual-expert, and extra-seed suite
-├── notebooks/                      # Offline Kaggle inference artifacts
-│   └── Novartis.ipynb              # 100% standalone offline CPU notebook (zero runtime src/kaggle_manager/configs imports)
+│   ├── run_nested_benchmark.py     # Full nested CV, bootstrap, dual-expert, and extra-seed suite
+│   └── run_v5_benchmark.py         # V5 30-fold, protocol-shift stress, and 60/20/20 holdout benchmark
+├── notebooks/                      # Cloud collector and offline Kaggle inference artifacts
+│   ├── 01_Kaggle_Data_Collection.ipynb # Cloud collector pulling cBioPortal cohorts onto Kaggle Datasets
+│   └── Novartis.ipynb              # 100% standalone V5 offline CPU notebook (auto-attaches external priors)
 ├── experiments/                    # Tracked experiment metadata (private/ is gitignored)
 │   ├── cv_results.csv              # Summary table of cross-validation runs
 │   ├── leaderboard.csv             # Public/private leaderboard tracking log
 │   ├── registry.json               # Full structured experiment registry
 │   └── submission_history.csv      # Approval and submission audit trail
-└── tests/                          # 96 unit, determinism, and integration tests
+└── tests/                          # 102 unit, determinism, and integration tests
 ```
 
 ## Quickstart
@@ -289,6 +301,32 @@ Synthetic `WHO.xlsx` partial-interval linkage fixture (`status: synthetic_who_li
 
 `delta_E2_minus_E0_val = +0.078059` (synthetic linkage test only; Novartis patient records lack residence geography and calendar years required to join WHO air quality windows).
 
-## External Data Governance
+### V5 Multi-View & Transductive Domain-Aligned Benchmark
 
-`configs/source_manifest.csv` and `src/data/external.py` audit staged external reference datasets (`verified_local`, `train_allowed=false`, `competition_allowed=false`, `endpoint_compatible=false`) and block naive merging of incompatible endpoints (`OS`, `RFS`, diagnosis) into Novartis `PROGRESS`/`PROGRESSDAY`, while pending cohorts (`nci_seer_census`, `msk_chord`, `genie_bpc_brca`, `esme_mbc`) remain `blocked_external` until permissions, licensing, and endpoint definitions are verified. `src/data/environment.py` supports partial-interval day-weighted environmental exposure linkage with strict future-leakage blocking.
+V5 combines multi-view oncology panels (`v1_full` 252 features, `compact_core` 42 features, and domain-invariant `plus_oncology` 71 features excluding all 69 ATC-shifted `CMATC_*` and `SAESOC_*/CTCSOC_*` columns while restoring `SAECOUNT`, `CTCCOUNT`, `AEACNRIB`, `CMCOUNT`, `VS_PULSE_PRESSURE_mean`, `VS_SYSBP_mean`, `VS_WEIGHT_rel_change`, `QS1/QS2`, and `ECG`), direct smooth pairwise logistic Harrell C-index optimization (`SmoothCIndexModel`), multi-family GBDT Cox/AFT (`XGBoost`, `LightGBM`, `CatBoost` with offline CPU fallbacks), and transductive `STUDYTYPE=1` missing-collapse screening + OOF covariate-shift importance weighting.
+
+| model | fixed_v2 (15f) | std | delta vs V3 | seeds 101/211/307 | std | holdout val (20%) | holdout test (20%) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `V5RegistryExpertModel` (`STUDYTYPE=2`) | **0.648359** | 0.035592 | **+0.009240** | **0.649061** | 0.025659 | **0.637176** | **0.620533** |
+| `V5TrialExpertModel` (`STUDYTYPE=1`) | **0.646786** | 0.034661 | **+0.013083** | **0.648096** | 0.026501 | — | — |
+| `RegistryExpertModel` (V3 baseline) | 0.639119 | 0.037682 | +0.000000 | 0.641004 | 0.023139 | 0.626452 | 0.611124 |
+| `RobustExpertModel` (V3 baseline) | 0.633703 | 0.032647 | +0.000000 | 0.634443 | 0.023256 | — | — |
+
+Simulated `STUDYTYPE=1` protocol-shift stress suite on seed 17 (all `CMATC_*` zeroed, `SAESOC_*/CTCSOC_*` and `ECG` masked to `NaN`, 20% random `VS/QS/ECG` missingness):
+- V3 `RobustExpertModel`: `0.634508`
+- `V5TrialExpertModel` (static domain-invariant): **`0.648105`** (`+0.013597`)
+- `V5TrialExpertModel` (transductive screening + importance weighting): **`0.647413`** (`+0.012904`)
+
+### Kaggle Public Leaderboard Tracking
+
+| submission_id | pipeline | kaggle_cv_s17 | public_lb (35%) | runtime_sec | notes |
+|---|---|---:|---:|---:|---|
+| `V3-kaggle-v1-baseline` | V3 (`notebook99e9aadc47` v1) | 0.644233 | **0.69** | 8.90 | Native `xgboost` Cox+AFT (`STUDYTYPE=2`), `RSF+CoxL2` fallback (`STUDYTYPE=1`) |
+| `V5-multiview-domain-aligned` | V5 (`notebooks/Novartis.ipynb`) | **0.653236** (local fallback + 10,135 external priors) | *pending* | ~25–50 (est.) | Multi-view + `SmoothCIndex` + `XGB/LGBM/CatBoost` + transductive `STUDYTYPE=1` IW + 8-cohort priors |
+
+## External Data Governance & Kaggle Dataset Transfer
+
+- `configs/source_manifest.csv` and `src/data/external.py` audit staged external reference datasets (`verified_local` and `verified_cbioportal_api`, `train_allowed=false`, `competition_allowed=false`, `endpoint_compatible=false`) and strictly block naive merging of incompatible endpoints (`OS`, `RFS`, `DFS`, diagnosis) into Novartis `PROGRESS`/`PROGRESSDAY`, while pending/non-commercial cohorts (`nci_seer_census`, `msk_chord`, `genie_bpc_brca`, `esme_mbc`) remain `blocked_external`.
+- `scripts/collect_kaggle_external_data.py` and `notebooks/01_Kaggle_Data_Collection.ipynb` collect and harmonize **10,135** open clinical breast cancer survival records across 8 cohorts (`brca_tcga_pan_can_atlas_2018` PFS, `brca_mapk_hp_msk_2021` PFS, `brca_fuscc_2020` PFS, `brca_metabric` RFS, `breast_msk_2018` DFS, `rotterdam_tumor_bank` RFS, `gbsg_trial` RFS, `women_brca_cohort` RFS) into a 109 KB Kaggle Dataset bundle (`standardized_external_brca.csv`).
+- Rather than merging incompatible survival endpoints into `PROGRESSDAY`, `ExternalPrognosticPrior` (`src/models/external_transfer.py`) trains out-of-domain survival rankers on the harmonized 9-feature clinical schema (**zero-shot Novartis C-index = `0.5558`** without seeing any Novartis labels) and injects `fe_ext_rfs_prior` and `fe_ext_multi_cohort_prior` automatically whenever the Kaggle Dataset is attached to `notebooks/Novartis.ipynb`.
+- `src/data/environment.py` supports partial-interval day-weighted environmental exposure linkage with strict future-leakage blocking.

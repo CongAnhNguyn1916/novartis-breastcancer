@@ -25,8 +25,20 @@ def _breslow_grad_hess(
     f: np.ndarray,
     times: np.ndarray,
     events: np.ndarray,
+    sample_weight: Optional[np.ndarray] = None,
 ) -> Tuple[float, np.ndarray, np.ndarray]:
-    n_events = float(np.sum(events))
+    if sample_weight is not None:
+        sw = np.asarray(sample_weight, dtype=np.float64)
+        if sw.ndim != 1 or len(sw) != len(times):
+            raise ValueError("sample_weight must be a 1D array matching times length")
+        if np.any(~np.isfinite(sw)) or np.any(sw < 0.0):
+            raise ValueError("sample_weight must be finite and non-negative")
+        mean_sw = float(np.mean(sw))
+        sw_norm = sw / mean_sw if mean_sw > 0.0 else np.ones_like(sw)
+    else:
+        sw_norm = np.ones(len(times), dtype=np.float64)
+
+    n_events = float(np.sum(sw_norm * events))
     if n_events <= 0.0:
         raise ValueError("at least one observed event is required")
 
@@ -34,22 +46,25 @@ def _breslow_grad_hess(
     t_sorted = times[order]
     e_sorted = events[order]
     f_sorted = f[order]
+    sw_sorted = sw_norm[order]
 
     f_max = float(np.max(f_sorted))
     f_shifted = np.clip(f_sorted - f_max, -500.0, 0.0)
     w = np.exp(f_shifted)
+    sw_w = sw_sorted * w
+    sw_e = sw_sorted * e_sorted
 
     _, group_idx = np.unique(-t_sorted, return_inverse=True)
     n_groups = int(group_idx[-1]) + 1
 
-    r_g = np.bincount(group_idx, weights=w, minlength=n_groups)
-    d_g = np.bincount(group_idx, weights=e_sorted, minlength=n_groups)
+    r_g = np.bincount(group_idx, weights=sw_w, minlength=n_groups)
+    d_g = np.bincount(group_idx, weights=sw_e, minlength=n_groups)
     s_g = np.cumsum(r_g)
     ev_mask = d_g > 0.0
 
     safe_s = np.maximum(s_g[ev_mask], 1e-300)
     log_s_term = float(np.sum(d_g[ev_mask] * np.log(safe_s)))
-    lin_term = float(np.sum(e_sorted * f_shifted))
+    lin_term = float(np.sum(sw_e * f_shifted))
     loss = (log_s_term - lin_term) / n_events
 
     h_inc = np.zeros(n_groups, dtype=np.float64)
@@ -60,8 +75,8 @@ def _breslow_grad_hess(
     h_cum = np.cumsum(h_inc[::-1])[::-1]
     h2_cum = np.cumsum(h2_inc[::-1])[::-1]
 
-    grad_sorted = (w * h_cum[group_idx] - e_sorted) / n_events
-    hess_sorted = (w * h_cum[group_idx] - (w * w) * h2_cum[group_idx]) / n_events
+    grad_sorted = (sw_w * h_cum[group_idx] - sw_e) / n_events
+    hess_sorted = (sw_w * h_cum[group_idx] - (sw_w * sw_w) * h2_cum[group_idx]) / n_events
     hess_sorted = np.maximum(hess_sorted, 1e-8)
 
     grad = np.empty_like(grad_sorted)
@@ -117,6 +132,7 @@ class GradientBoostedCoxModel:
         event_times,
         event_observed,
         val_data: Optional[Tuple[pd.DataFrame, np.ndarray, np.ndarray]] = None,
+        sample_weight: Optional[np.ndarray] = None,
     ) -> "GradientBoostedCoxModel":
         _ = encode_cox_signed_target(event_times, event_observed)
         times = np.asarray(event_times, dtype=np.float64)
@@ -152,7 +168,7 @@ class GradientBoostedCoxModel:
         reg_term = self.l2_leaf / max(n_events, 1.0)
 
         for step in range(self.n_estimators):
-            _, grad, hess = _breslow_grad_hess(f, times, events)
+            _, grad, hess = _breslow_grad_hess(f, times, events, sample_weight=sample_weight)
             if n_sub < n_samples:
                 idx = rng.choice(n_samples, size=n_sub, replace=False)
             else:
@@ -258,13 +274,25 @@ class XGBCoxModel:
         event_times,
         event_observed,
         val_data: Optional[Tuple[pd.DataFrame, np.ndarray, np.ndarray]] = None,
+        sample_weight: Optional[np.ndarray] = None,
     ) -> "XGBCoxModel":
         signed_y = encode_cox_signed_target(event_times, event_observed)
+        sw_arr = None
+        if sample_weight is not None:
+            sw_arr = np.asarray(sample_weight, dtype=np.float64)
+            if sw_arr.ndim != 1 or len(sw_arr) != len(signed_y):
+                raise ValueError("sample_weight must be a 1D array matching X length")
+            if np.any(~np.isfinite(sw_arr)) or np.any(sw_arr < 0.0):
+                raise ValueError("sample_weight must be finite and non-negative")
         try:
             import xgboost as xgb
 
             self.preprocessor_ = _make_preprocessor(self.use_schema_preprocessor)
             X_tr = self.preprocessor_.fit_transform(X)
+            if X_tr.shape[1] == 0:
+                self._model = None
+                self.backend_ = "xgboost"
+                return self
             params = {
                 "objective": "survival:cox",
                 "n_estimators": self.n_estimators,
@@ -279,12 +307,14 @@ class XGBCoxModel:
             if val_data is not None and self.early_stopping_rounds is not None:
                 params["early_stopping_rounds"] = int(self.early_stopping_rounds)
             model = xgb.XGBRegressor(**params)
+            fit_kwargs = {"verbose": False}
+            if sw_arr is not None:
+                fit_kwargs["sample_weight"] = sw_arr
             if val_data is not None and self.early_stopping_rounds is not None:
                 X_v = self.preprocessor_.transform(val_data[0])
                 y_v = encode_cox_signed_target(val_data[1], val_data[2])
-                model.fit(X_tr, signed_y, eval_set=[(X_v, y_v)], verbose=False)
-            else:
-                model.fit(X_tr, signed_y, verbose=False)
+                fit_kwargs["eval_set"] = [(X_v, y_v)]
+            model.fit(X_tr, signed_y, **fit_kwargs)
             self._model = model
             self.backend_ = "xgboost"
             return self
@@ -300,18 +330,31 @@ class XGBCoxModel:
                 use_schema_preprocessor=self.use_schema_preprocessor,
                 early_stopping_rounds=self.early_stopping_rounds,
             )
-            fallback.fit(X, event_times, event_observed, val_data=val_data)
+            fallback.fit(
+                X,
+                event_times,
+                event_observed,
+                val_data=val_data,
+                sample_weight=sw_arr,
+            )
             self._model = fallback
             self.backend_ = fallback.backend_
             return self
 
     def predict(self, X: pd.DataFrame) -> np.ndarray:
-        if self._model is None:
+        if self.backend_ == "unfitted":
             raise RuntimeError("XGBCoxModel must be fitted before predict")
         if self.backend_ == "xgboost":
+            if self._model is None:
+                return np.zeros(len(X), dtype=np.float64)
             X_arr = self.preprocessor_.transform(X)
-            preds = np.asarray(self._model.predict(X_arr), dtype=np.float64)
+            preds = np.asarray(
+                self._model.predict(X_arr, output_margin=True),
+                dtype=np.float64,
+            )
         else:
+            if self._model is None:
+                raise RuntimeError("XGBCoxModel must be fitted before predict")
             preds = np.asarray(self._model.predict(X), dtype=np.float64)
         if not np.all(np.isfinite(preds)):
             raise ValueError("XGBCoxModel produced non-finite predictions")

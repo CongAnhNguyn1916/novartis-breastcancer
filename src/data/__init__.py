@@ -1,3 +1,10 @@
+from .cbioportal import (
+    NC_RESEARCH_ONLY_STUDIES,
+    OPEN_CBIOPORTAL_BRCA_STUDIES,
+    fetch_cbioportal_clinical_table,
+    harmonize_cbioportal_study,
+    harmonize_local_pack_cohorts,
+)
 from .clean import clean_auxiliary_table
 from .contracts import (
     AUX_TABLES,
@@ -33,6 +40,8 @@ __all__ = [
     "AUX_TABLES",
     "DataContractReport",
     "EXTERNAL_COHORT_TAXONOMY",
+    "NC_RESEARCH_ONLY_STUDIES",
+    "OPEN_CBIOPORTAL_BRCA_STUDIES",
     "PROJECT_ROOT",
     "REQUIRED_DATA_FILES",
     "audit_external_data_pack",
@@ -40,6 +49,9 @@ __all__ = [
     "clean_auxiliary_table",
     "compute_dataset_hash",
     "compute_file_sha256",
+    "fetch_cbioportal_clinical_table",
+    "harmonize_cbioportal_study",
+    "harmonize_local_pack_cohorts",
     "has_competition_data",
     "link_environmental_exposure",
     "load_source_manifest",

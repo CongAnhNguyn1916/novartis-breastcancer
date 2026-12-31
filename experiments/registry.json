@@ -1509,6 +1509,146 @@
       "runtime_sec": 343.6354429769999,
       "state": "completed",
       "timestamp": "2026-12-30T18:12:55.208971+00:00"
+    },
+    {
+      "run_id": "V5-H33-registry-expert",
+      "dataset_hash": "edc4a93750bce37135999f352fe660195943f189983a15cbd3f7adcff4045a83",
+      "split_id": "fixed_v2",
+      "config_hash": "c778b9fc058529e4",
+      "code_version": "cf1a076",
+      "model": "v5_registry_expert",
+      "backend": "v5_registry(plus=plus_backbone(xgb_cox=sklearn_gb_cox_fallback,lgbm_cox=sklearn_gb_cox_colsample_fallback,catboost_cox=scipy_smooth_cindex_fallback,xgb_aft=scipy_lognormal_aft_fallback),smooth_c=scipy_smooth_cindex_l2)",
+      "metric_id": "harrell_c_index_breslow_v1",
+      "seeds": [
+        17,
+        43,
+        71
+      ],
+      "n_folds": 5,
+      "n_features": 458,
+      "c_registry": 0.6483594569145322,
+      "c_registry_std": 0.035591525040177215,
+      "c_trial": null,
+      "official_score": null,
+      "runtime_sec": 256.238,
+      "state": "completed",
+      "config": {
+        "model": "v5_registry_expert",
+        "pipeline": "V5_multiview_domain_aligned",
+        "split_id": "fixed_v2",
+        "seeds": [
+          17,
+          43,
+          71
+        ],
+        "metric_id": "harrell_c_index_breslow_v1"
+      },
+      "timestamp": "2026-12-31T11:13:09.042909+00:00"
+    },
+    {
+      "run_id": "V5-H33-trial-expert",
+      "dataset_hash": "edc4a93750bce37135999f352fe660195943f189983a15cbd3f7adcff4045a83",
+      "split_id": "fixed_v2",
+      "config_hash": "fc7f381375a3e79b",
+      "code_version": "cf1a076",
+      "model": "v5_trial_expert",
+      "backend": "v5_trial[static_invariant](plus=plus_backbone(xgb_cox=sklearn_gb_cox_fallback,lgbm_cox=sklearn_gb_cox_colsample_fallback,catboost_cox=scipy_smooth_cindex_fallback,xgb_aft=scipy_lognormal_aft_fallback),smooth_c=scipy_smooth_cindex_l2,robust=blend(rsf=nelson_aalen_forest_fallback,cox_l2_aug=scipy_cox_breslow_l2))",
+      "metric_id": "harrell_c_index_breslow_v1",
+      "seeds": [
+        17,
+        43,
+        71
+      ],
+      "n_folds": 5,
+      "n_features": 458,
+      "c_registry": 0.6467861888474784,
+      "c_registry_std": 0.034661363373887095,
+      "c_trial": null,
+      "official_score": null,
+      "runtime_sec": 256.238,
+      "state": "completed",
+      "config": {
+        "model": "v5_trial_expert",
+        "pipeline": "V5_multiview_domain_aligned",
+        "split_id": "fixed_v2",
+        "seeds": [
+          17,
+          43,
+          71
+        ],
+        "metric_id": "harrell_c_index_breslow_v1"
+      },
+      "timestamp": "2026-12-31T11:13:09.053542+00:00"
+    },
+    {
+      "run_id": "V5-H34-registry-extra-seeds",
+      "dataset_hash": "edc4a93750bce37135999f352fe660195943f189983a15cbd3f7adcff4045a83",
+      "split_id": "extra_locked_seeds",
+      "config_hash": "82b6c30ebf1c7fc9",
+      "code_version": "cf1a076",
+      "model": "v5_registry_expert",
+      "backend": "v5_registry(plus=plus_backbone(xgb_cox=sklearn_gb_cox_fallback,lgbm_cox=sklearn_gb_cox_colsample_fallback,catboost_cox=scipy_smooth_cindex_fallback,xgb_aft=scipy_lognormal_aft_fallback),smooth_c=scipy_smooth_cindex_l2)",
+      "metric_id": "harrell_c_index_breslow_v1",
+      "seeds": [
+        101,
+        211,
+        307
+      ],
+      "n_folds": 5,
+      "n_features": 458,
+      "c_registry": 0.6490612955766227,
+      "c_registry_std": 0.025659201447023806,
+      "c_trial": null,
+      "official_score": null,
+      "runtime_sec": 256.238,
+      "state": "completed",
+      "config": {
+        "model": "v5_registry_expert",
+        "pipeline": "V5_multiview_domain_aligned",
+        "split_id": "extra_locked_seeds",
+        "seeds": [
+          101,
+          211,
+          307
+        ],
+        "metric_id": "harrell_c_index_breslow_v1"
+      },
+      "timestamp": "2026-12-31T11:13:09.065944+00:00"
+    },
+    {
+      "run_id": "V5-H34-trial-extra-seeds",
+      "dataset_hash": "edc4a93750bce37135999f352fe660195943f189983a15cbd3f7adcff4045a83",
+      "split_id": "extra_locked_seeds",
+      "config_hash": "3757adc3c0fcff5a",
+      "code_version": "cf1a076",
+      "model": "v5_trial_expert",
+      "backend": "v5_trial[static_invariant](plus=plus_backbone(xgb_cox=sklearn_gb_cox_fallback,lgbm_cox=sklearn_gb_cox_colsample_fallback,catboost_cox=scipy_smooth_cindex_fallback,xgb_aft=scipy_lognormal_aft_fallback),smooth_c=scipy_smooth_cindex_l2,robust=blend(rsf=nelson_aalen_forest_fallback,cox_l2_aug=scipy_cox_breslow_l2))",
+      "metric_id": "harrell_c_index_breslow_v1",
+      "seeds": [
+        101,
+        211,
+        307
+      ],
+      "n_folds": 5,
+      "n_features": 458,
+      "c_registry": 0.6480962762169126,
+      "c_registry_std": 0.0265009759341012,
+      "c_trial": null,
+      "official_score": null,
+      "runtime_sec": 256.238,
+      "state": "completed",
+      "config": {
+        "model": "v5_trial_expert",
+        "pipeline": "V5_multiview_domain_aligned",
+        "split_id": "extra_locked_seeds",
+        "seeds": [
+          101,
+          211,
+          307
+        ],
+        "metric_id": "harrell_c_index_breslow_v1"
+      },
+      "timestamp": "2026-12-31T11:13:09.078257+00:00"
     }
   ]
 }

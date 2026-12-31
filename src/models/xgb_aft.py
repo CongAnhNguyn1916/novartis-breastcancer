@@ -192,9 +192,13 @@ class XGBAFTModel:
 
             self.preprocessor_ = _make_preprocessor(self.use_schema_preprocessor)
             X_tr = self.preprocessor_.fit_transform(X)
+            if X_tr.shape[1] == 0:
+                self._model = None
+                self.backend_ = "xgboost"
+                return self
             dtrain = xgb.DMatrix(X_tr)
-            dtrain.set_float_info("label_lower_bound", lower)
-            dtrain.set_float_info("label_upper_bound", upper)
+            dtrain.set_float_info("label_lower_bound", np.asarray(lower, dtype=np.float32))
+            dtrain.set_float_info("label_upper_bound", np.asarray(upper, dtype=np.float32))
             params = {
                 "objective": "survival:aft",
                 "eval_metric": "aft-nloglik",
@@ -220,15 +224,22 @@ class XGBAFTModel:
             return self
 
     def predict(self, X: pd.DataFrame) -> np.ndarray:
-        if self._model is None:
+        if self.backend_ == "unfitted":
             raise RuntimeError("XGBAFTModel must be fitted before predict")
         if self.backend_ == "xgboost":
+            if self._model is None:
+                return np.zeros(len(X), dtype=np.float64)
             import xgboost as xgb
 
             X_arr = self.preprocessor_.transform(X)
-            pred_time = np.asarray(self._model.predict(xgb.DMatrix(X_arr)), dtype=np.float64)
-            risk = -np.log(np.maximum(pred_time, 1e-8))
+            mu = np.asarray(
+                self._model.predict(xgb.DMatrix(X_arr), output_margin=True),
+                dtype=np.float64,
+            )
+            risk = -mu
         else:
+            if self._model is None:
+                raise RuntimeError("XGBAFTModel must be fitted before predict")
             risk = np.asarray(self._model.predict(X), dtype=np.float64)
         if not np.all(np.isfinite(risk)):
             raise ValueError("XGBAFTModel produced non-finite predictions")

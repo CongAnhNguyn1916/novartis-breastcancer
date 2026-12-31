@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import types
 
 import numpy as np
 import pandas as pd
@@ -10,9 +11,11 @@ import pytest
 from kaggle_manager.submission_validator import validate_submission
 from scripts.build_notebook import build_notebook
 from src.data.paths import has_competition_data, resolve_data_dir
+from src.models.xgb_aft import XGBAFTModel
+from src.models.xgb_cox import XGBCoxModel
 
 
-def _exec_notebook_standalone(nb_path: Path, env_vars: dict, block_root: Path) -> None:
+def _exec_notebook_standalone(nb_path: Path, env_vars: dict, block_root: Path) -> dict:
     nb = json.loads(nb_path.read_text(encoding="utf-8"))
     saved_env = {k: os.environ.get(k) for k in env_vars}
     saved_path = list(sys.path)
@@ -31,6 +34,7 @@ def _exec_notebook_standalone(nb_path: Path, env_vars: dict, block_root: Path) -
             if cell["cell_type"] == "code":
                 source = "".join(cell["source"])
                 exec(compile(source, f"{nb_path.name}", "exec"), namespace)
+        return namespace
     finally:
         sys.path = saved_path
         for mod_name in list(sys.modules.keys()):
@@ -145,6 +149,7 @@ def test_notebook_determinism_standalone_on_1000_patients(tmp_path):
                 "NOVARTIS_DATA_DIR": data_root,
                 "NOVARTIS_SUBMISSION_PATH": out_path,
                 "NOVARTIS_ROUTER_MODE": "routed",
+                "NOVARTIS_RUN_CV_DIAG": "0",
             },
             block_root=project_root,
         )
@@ -152,9 +157,33 @@ def test_notebook_determinism_standalone_on_1000_patients(tmp_path):
     df1 = pd.read_csv(sub1)
     df2 = pd.read_csv(sub2)
     pd.testing.assert_frame_equal(df1, df2)
-    val = validate_submission(sub1, data_root / "sample_submission.csv")
+    val = validate_submission(sub1, data_root / "sample_submission.csv", check_order=True)
     assert val.is_valid is True
     assert val.row_count == 1000
+
+
+def test_notebook_standalone_cv_diagnostic_on_synthetic(tmp_path):
+    data_root = tmp_path / "syn_cv"
+    _write_synthetic_dataset(data_root, n_train=60, n_test=20)
+    nb_path = tmp_path / "Novartis.ipynb"
+    build_notebook(nb_path)
+    out_path = tmp_path / "syn_cv_sub.csv"
+    project_root = Path(__file__).resolve().parents[1]
+    ns = _exec_notebook_standalone(
+        nb_path,
+        {
+            "NOVARTIS_DATA_DIR": data_root,
+            "NOVARTIS_SUBMISSION_PATH": out_path,
+            "NOVARTIS_ROUTER_MODE": "routed",
+            "NOVARTIS_RUN_CV_DIAG": "1",
+        },
+        block_root=project_root,
+    )
+    assert ns["cv_diag"]["n_folds"] == 5
+    assert 0.0 <= ns["cv_diag"]["registry_cv_mean"] <= 1.0
+    assert 0.0 <= ns["cv_diag"]["robust_cv_mean"] <= 1.0
+    val = validate_submission(out_path, data_root / "sample_submission.csv", check_order=True)
+    assert val.is_valid is True
 
 
 def test_notebook_real_data_standalone_integration(tmp_path):
@@ -168,14 +197,80 @@ def test_notebook_real_data_standalone_integration(tmp_path):
     isolated_nb = tmp_path / "Novartis.ipynb"
     isolated_nb.write_text(nb_path.read_text(encoding="utf-8"), encoding="utf-8")
     out_path = tmp_path / "real_nb_submission.csv"
-    _exec_notebook_standalone(
+    ns = _exec_notebook_standalone(
         isolated_nb,
         {
             "NOVARTIS_DATA_DIR": data_dir,
             "NOVARTIS_SUBMISSION_PATH": out_path,
             "NOVARTIS_ROUTER_MODE": "routed",
+            "NOVARTIS_RUN_CV_DIAG": "1",
         },
         block_root=project_root,
     )
-    val = validate_submission(out_path, data_dir / "sample_submission.csv")
+    assert ns["cv_diag"]["n_folds"] == 5
+    assert 0.0 <= ns["cv_diag"]["registry_cv_mean"] <= 1.0
+    val = validate_submission(out_path, data_dir / "sample_submission.csv", check_order=True)
     assert val.is_valid is True
+
+
+def test_mocked_native_xgboost_output_margin_and_zero_features(monkeypatch):
+    calls = {"cox_margin": [], "aft_margin": [], "dtypes": []}
+
+    class _FakeDMatrix:
+        def __init__(self, data):
+            self.data = np.asarray(data)
+            self.info = {}
+
+        def set_float_info(self, key, values):
+            arr = np.asarray(values)
+            calls["dtypes"].append((key, str(arr.dtype)))
+            self.info[key] = arr
+
+    class _FakeXGBRegressor:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def fit(self, X, y, eval_set=None, sample_weight=None, verbose=False):
+            return self
+
+        def predict(self, X, output_margin=False):
+            calls["cox_margin"].append(bool(output_margin))
+            return np.full(len(X), 0.25 if output_margin else 1e9, dtype=np.float32)
+
+    class _FakeBooster:
+        def predict(self, dmatrix, output_margin=False):
+            calls["aft_margin"].append(bool(output_margin))
+            return np.full(len(dmatrix.data), 5.0 if output_margin else 100.0, dtype=np.float32)
+
+    fake_xgb = types.ModuleType("xgboost")
+    fake_xgb.DMatrix = _FakeDMatrix
+    fake_xgb.XGBRegressor = _FakeXGBRegressor
+    fake_xgb.train = lambda params, dtrain, num_boost_round=10: _FakeBooster()
+    monkeypatch.setitem(sys.modules, "xgboost", fake_xgb)
+
+    X = pd.DataFrame({"f1": [1.0, 2.0, 3.0, 4.0], "f2": [0.5, 1.5, 2.5, 3.5]})
+    t = np.array([120.0, 240.0, 360.0, 480.0])
+    e = np.array([1, 0, 1, 0])
+
+    cox = XGBCoxModel(use_schema_preprocessor=False).fit(X, t, e)
+    assert cox.backend_ == "xgboost"
+    cox_preds = cox.predict(X)
+    assert calls["cox_margin"] == [True]
+    assert np.allclose(cox_preds, 0.25)
+
+    aft = XGBAFTModel(use_schema_preprocessor=False).fit(X, t, e)
+    assert aft.backend_ == "xgboost"
+    aft_preds = aft.predict(X)
+    assert calls["aft_margin"] == [True]
+    assert ("label_lower_bound", "float32") in calls["dtypes"]
+    assert ("label_upper_bound", "float32") in calls["dtypes"]
+    assert np.allclose(aft_preds, -5.0)
+
+    X_empty = pd.DataFrame(index=range(4))
+    cox_empty = XGBCoxModel(use_schema_preprocessor=False).fit(X_empty, t, e)
+    assert cox_empty.backend_ == "xgboost"
+    assert np.allclose(cox_empty.predict(X_empty), 0.0)
+
+    aft_empty = XGBAFTModel(use_schema_preprocessor=False).fit(X_empty, t, e)
+    assert aft_empty.backend_ == "xgboost"
+    assert np.allclose(aft_empty.predict(X_empty), 0.0)

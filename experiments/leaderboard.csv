@@ -1,1 +1,2 @@
 experiment_id,timestamp,public_lb,private_lb,cv_mean,cv_std,runtime_seconds,code_version,config_hash,notes
+V3-kaggle-v1-baseline,2026-12-31T10:48:00+00:00,0.69,,0.644233,0.036504,8.9017,cf1a076,,Kaggle CPU offline (notebook99e9aadc47 v1; native xgboost Cox+AFT for STUDYTYPE=2; RSF+CoxL2 fallback for STUDYTYPE=1)
