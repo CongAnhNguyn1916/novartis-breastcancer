@@ -248,6 +248,47 @@ Conditional within-fold paired OOF bootstrap (250 resamples):
 | `cox_l2` | single | 0.626222 | 0.041532 | — | — | — | 0.626191 | 0.021328 |
 | `rsf` | single | 0.623404 | 0.026021 | — | — | — | 0.623779 | 0.027099 |
 
+### Internal 60/20/20 Holdout Ablation (A0–A4)
+
+Evaluated on `internal_holdout_60_20_20_seed_17` (`train = 687` / `363` events, `val = 229` / `121` events, `test = 230` / `122` events; inner 5-fold CV on train only, test partition locked until single winner unlock). Rare medical history preservation retained all `12` `MH*` columns with `<= 10` positive patients.
+
+| experiment | n_features | cox_train_cv | cox_val_c | gbcox_train_cv | gbcox_val_c |
+|---|---:|---:|---:|---:|---:|
+| `A0_core` | 23 | 0.629311 | 0.600298 | 0.626499 | 0.615222 |
+| `A1_core_mh` | 120 | 0.608449 | 0.578791 | 0.619238 | 0.615013 |
+| `A2_core_long` | 139 | 0.601371 | 0.587787 | 0.584641 | 0.601162 |
+| `A3_selected` | 252 | 0.624268 | 0.604349 | **0.641099** | 0.632231 |
+| `A3_interact` | 256 | 0.621640 | 0.599940 | 0.638965 | **0.633691** |
+| `A4_proc_miss` | 260 | 0.620938 | **0.604826** | 0.641228 | 0.624337 |
+
+Backends executed: `scipy_cox_breslow_l2` (Cox L2) and `sklearn_gb_cox_fallback` (GB Cox).
+
+Single unlocked frozen winner (`A3_selected`, `gbcox`, backend `sklearn_gb_cox_fallback`):
+- `train_cv_mean = 0.641099`, `val_c_registry = 0.632231`, `holdout_test_c_registry = 0.608469` (`is_internal_holdout: true`, `c_trial: null`, `official_score: null`).
+- Note: These 230 patients participated in earlier `fixed_v2` CV development, so this partition serves as an internal consistency check rather than a fully untouched external test set.
+
+### External Reference Pack & WHO Linkage Fixture
+
+Audited local staging pack (`Novartis_Data_Pack`, outside Git): `is_valid: true`, `n_files = 10`, `breast_cancer_rows = 6,787`, `who_rows = 55,214`, `total_rows = 62,001`, `uci15_duplicates_verified: true`, `mismatches = []`. All external cohorts have `allow_naive_merge_with_novartis: false` because their endpoints (`RFS`, `OS`, diagnosis) differ from Novartis `PROGRESS`/`PROGRESSDAY`.
+
+Standalone `60/20/20` benchmarks (endpoint-isolated `RFS` cohorts, GB Cox backend `sklearn_gb_cox_fallback`):
+
+| cohort | endpoint | split (train/val/test) | cox_val_c | cox_test_c | gbcox_val_c | gbcox_test_c |
+|---|---|---|---:|---:|---:|---:|
+| `gbsg_rfs` | `RFS` | `411 / 137 / 138` | 0.622124 | 0.698413 | 0.661421 | 0.732466 |
+| `rotterdam_rfs` | `RFS` | `1788 / 597 / 597` | 0.672625 | 0.688222 | 0.685562 | 0.695740 |
+
+Synthetic `WHO.xlsx` partial-interval linkage fixture (`status: synthetic_who_linkage_verified`, 6 regions, `novartis_env_status: blocked_missing_geo_time_keys`):
+
+| configuration | train_cv_mean | val_c |
+|---|---:|---:|
+| `E0_base` | 0.611118 | 0.679325 |
+| `E1_presence_flag` | 0.684100 | 0.681435 |
+| `E2_pm25` | 0.646822 | 0.757384 |
+| `E3_interaction` | 0.650135 | 0.770042 |
+
+`delta_E2_minus_E0_val = +0.078059` (synthetic linkage test only; Novartis patient records lack residence geography and calendar years required to join WHO air quality windows).
+
 ## External Data Governance
 
 `configs/source_manifest.csv` and `src/data/external.py` audit staged external reference datasets (`verified_local`, `train_allowed=false`, `competition_allowed=false`, `endpoint_compatible=false`) and block naive merging of incompatible endpoints (`OS`, `RFS`, diagnosis) into Novartis `PROGRESS`/`PROGRESSDAY`, while pending cohorts (`nci_seer_census`, `msk_chord`, `genie_bpc_brca`, `esme_mbc`) remain `blocked_external` until permissions, licensing, and endpoint definitions are verified. `src/data/environment.py` supports partial-interval day-weighted environmental exposure linkage with strict future-leakage blocking.
